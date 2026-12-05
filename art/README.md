@@ -1,0 +1,46 @@
+# Robin's face
+
+Robin is a fictional interviewer. The source portrait in this folder was generated on this laptop with [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache 2.0). The idle loop and the older mouth animation use a Blender character created with MakeHuman MPFB. TalkingHead dedicates this specific character to CC0. [Pinned character notice](https://github.com/met4citizen/TalkingHead/blob/1563de184c19b310de4b636664d5835e2c74dbba/README.md) · [Original motion rig](https://github.com/met4citizen/TalkingHead/blob/1563de184c19b310de4b636664d5835e2c74dbba/avatars/mpfb.glb)
+
+[LivePortrait's human core models](https://huggingface.co/KwaiVGI/LivePortrait/tree/82a4fa6735ca58432b6ce39301b4b9ee066dea47/liveportrait) transfer the movement to the generated portrait. The art build uses fixed crop boxes. It does not download or run face detectors. The core software and weights are MIT-licensed. [Upstream license and exclusions](https://github.com/KwaiVGI/LivePortrait/blob/9b294b3d0536135442ea73cb01e6cb3ca7029dd3/LICENSE)
+
+The finished portrait, animation and stills are released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The app scripts use the project MIT license. Both call rooms serve the finished artwork locally. No camera image from a caller is used to build Robin.
+
+## Rebuild the artwork
+
+The call does not need the art tools. To rebuild from the included source portrait, use a checkout of LivePortrait at `9b294b3d0536135442ea73cb01e6cb3ca7029dd3`. Place only these five pinned [weight files](https://huggingface.co/KwaiVGI/LivePortrait/tree/82a4fa6735ca58432b6ce39301b4b9ee066dea47/liveportrait) in a local weights folder: appearance_feature_extractor.pth, motion_extractor.pth, warping_module.pth, spade_generator.pth, stitching_retargeting_module.pth. The animation script reads them with PyTorch's weights-only loader.
+
+Download the linked MPFB rig. Its SHA-256 is `63c645a2a863b9972e9a9c2ed576a1de4c390b8475508e1473e69c87a3ee299c`. From the prototype folder run:
+
+```sh
+uv run --python 3.11 --with bpy==4.3.0 --with 'numpy<2' python art/render_robin.py /tmp/mpfb.glb /tmp/robin-driver
+uv run --with torch --with numpy --with pillow --with pyyaml python art/animate_robin.py /tmp/LivePortrait /tmp/weights art/robin-source.webp /tmp/robin-driver /tmp/robin-frames
+uv run --with pillow python art/pack_robin.py /tmp/robin-frames static/robin
+```
+
+The packer uses an FFmpeg build with VP9 on the command path. It puts a silent moving portrait and three mouth positions into one film so all positions have the same head motion. When the full video is still loading, or the speaking-video switch is off, the browser reads mouth timings from local Piper speech. When timings are unavailable it uses the playing sound to estimate the mouth shape. The still sheet supports blocked video and reduced motion.
+
+## Source portrait
+
+The generation prompt is in `robin-prompt.txt`. The image was made at 1024 × 640 with seed 48917, eight steps and CFG 1 using [stable-diffusion.cpp release 27c7c83](https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1166-27c7c83), the [Z-Image Turbo Q4_0 weights](https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/tree/b40f712c569ecfff42f2307dcc43399ae1d71318), [Qwen3 Q4_K_M text encoder](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/tree/a06e946bb6b655725eafa393f4a9745d460374c9) and the [VAE](https://huggingface.co/Comfy-Org/z_image_turbo/tree/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae). It was resized to 960 × 600 and cropped by 12 pixels above and below. Exact generation can vary across hardware. The included source WebP is the input for the animation.
+
+The fast portrait uses four jaw openings for each lip shape. A short lip contact has a separate open-vowel pose in the right edge of the sheet. It samples the dark part of Robin’s mouth while the upper lip covers the teeth. The build first aligns each pose to the nostrils in that idle frame. It keeps the upper face from that frame and blends into the moving lips and jaw below the nose. Run `python art/test_speech_poses.py` in the build environment to check the film and still image. Run `python art/build_speech_poses.py` with NumPy, OpenCV and FFmpeg after changing the idle film. The room reads the sound timings in Robin’s WAV and uses softer movements for consonants. Set `INTERVIEW_NATURAL_MOTION=0` to use the original portrait in either room. The same switch selects calmer expressions and smaller head turns in full-face videos. Rebuild their six stock clips with `python art/make_followup_videos.py --natural`. The build keeps the original voice track. The quick portrait shows a spread mouth on quiet teeth-bearing sounds. New Piper recordings with a dental contact carry an optional `rbm3` chunk with tooth exposure. The room and worker use partial exposure for TH, DH, F and V. The original jaw and classic timing chunks remain readable. The video worker uses the timed open, spread, round and closed poses to move the upper and lower lips. Its small mouth texture comes from Robin’s own neutral-lit open and spread poses. It keeps the upper teeth at face scale while the lower jaw moves. To rebuild that texture, run `python art/build_mouth_palette.py` in the worker environment with the installed face landmarks. Rounded sounds pull the lip corners in. Spread sounds move them apart. The fast player uses the prebuilt poses. The full-face worker uses the sound timings in Robin’s voice file. For stock recordings, PocketSphinx finds those timings from the known English line. The natural portrait uses a smaller resting width and less extra stretch on its left corner. The moving and still faces lift only narrow cheek shadows outside the lips. For a short closure the lips move before the acoustic stop. The browser starts the first word on its audio block and then follows the device output clock.
+
+## Speaking during the call
+
+The default player uses [Ampixa Talkinghead](https://github.com/Ampixa/talkinghead/tree/973b8d41c6bdc8f464608cd76da53d8da4c2dbbe). The welcome and five fixed follow-ups can use prebuilt WebM clips in `static/robin/`. The public repo does not include them. To rebuild the follow-up clips, run `python art/make_followup_videos.py` with the installed voice and worker. New questions use the same source photo and the exact Piper audio for that turn. The browser can prepare one upcoming question in memory. On an unprepared question, it plays the WAV as soon as it arrives. The portrait uses the same WAV’s mouth shapes and sound level from the first word. A late video takes over silently when it has a frame to show at the current position. A clip that arrives after the question ends is discarded. If the worker is busy or offline, the local portrait keeps speaking with the original sound. Stop ends playback right away. A render already in progress can finish in the background. With reduced motion enabled the room uses the still portrait. Private render files are removed after each request.
+
+The worker needs Linux, FFmpeg with VP9 and Opus, Python 3.11, and a private user runtime directory. Run these commands from the prototype folder to set up the separate worker environment. The GPU route needs compatible CUDA 12 and cuDNN 9 libraries on its loader path. The app and worker run as the same local user.
+
+```sh
+assets="$HOME/.local/share/avatar-interview/ampixa"
+mkdir -p "$assets"
+uv venv --python 3.11 "$assets/venv"
+uv pip install --python "$assets/venv/bin/python" 'git+https://github.com/Ampixa/talkinghead.git@973b8d41c6bdc8f464608cd76da53d8da4c2dbbe'
+uv pip install --python "$assets/venv/bin/python" pocketsphinx==5.1.0
+uv pip install --target "$assets/ort-cuda" --no-deps onnxruntime-gpu==1.23.2
+"$assets/venv/bin/hf" download ampixa/talkinghead --revision 4b65dd2b5df7c69264302a086d09dd999f26a185 --include 'web/*.onnx' common/defaults.json common/defaults.npz common/face_landmarker.task --local-dir "$assets/weights"
+PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native" PYTHONPATH="$assets/ort-cuda" AMPIXA_TH_WEIGHTS="$assets/weights" "$assets/venv/bin/python" art/speaking_server.py
+```
+
+On this laptop the user service is `robin-speaking-avatar.service`. It loads the GPU libraries from the installed Python and CUDA folders. The socket is `$XDG_RUNTIME_DIR/robin-speaking.sock`. For the fast player, the authorized speech route returns either a ready WebM or a stream with an `X-Robin-Audio-Bytes` length. That many prefix bytes are one complete WAV. Remaining bytes, if any, are the matching WebM. There is no server cache of candidate turns. Audio-only clients still receive WAV. Switch off the video path with `INTERVIEW_SPEAKING_AVATAR=0` on either room. If the worker is busy during a stock rebuild, the build waits and tries that clip again. The optional [model files at the tested revision](https://huggingface.co/ampixa/talkinghead/blob/4b65dd2b5df7c69264302a086d09dd999f26a185/README.md) list Apache 2.0. The models and library retain their [upstream notices](https://github.com/Ampixa/talkinghead/blob/973b8d41c6bdc8f464608cd76da53d8da4c2dbbe/NOTICE).

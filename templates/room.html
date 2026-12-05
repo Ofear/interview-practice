@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% from "call.html" import stage as video_stage, pad, setup_help %}{% block title %}Interview room · {{ job.company }}{% endblock %}{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='room.css') }}">
+<script defer src="{{ url_for('static', filename='robin.js') }}"></script>
+<script defer src="{{ url_for('static', filename='interview-turn.js') }}"></script>
+<script defer src="{{ url_for('static', filename='room-media.js') }}"></script>
+<script defer src="{{ url_for('static', filename='call.js') }}"></script>
+<script defer src="{{ url_for('static', filename='comparison.js') }}"></script>
+<script defer src="{{ url_for('static', filename='room-session.js') }}"></script>
+<script defer src="{{ url_for('static', filename='room.js') }}"></script>
+<a class="back" href="{{ url_for('job', job_id=job.id) }}">← Job overview</a>
+<p class="company">{{ job.company }} · {{ job.role }}</p><h1>{{ stage.title if stage else "Interview room" }}</h1>{% if stage %}<p>Practice round {{ stage.position }} of {{stage.total}} · {{ job.role }}</p>{% endif %}
+<div id="room" class="call-room" data-kind="{{ stage.kind if stage else 'full' }}" data-dialogue="{{ url_for('room.dialogue', job_id=job.id, stage=stage.id if stage else none) if config.DIALOGUE else '' }}" data-fast-turns="{{1 if config.FAST_TURNS else 0}}" data-handsfree="{{1 if config.HANDS_FREE else 0}}" data-samples="{{1 if config.WORK_SAMPLES else 0}}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}" data-posting="{{url_for('room.job_details',job_id=job.id)}}" data-final-brief="{{ final_brief }}" data-work="{{ url_for('room.work_sample', job_id=job.id, stage=stage.id if stage else none) }}" data-plan="{{ plan_id }}" data-token="{{ session.token }}" data-feedback="{{ url_for('room.feedback', job_id=job.id, stage=stage.id if stage else none) }}"
+     data-compare="{{ url_for('room.compare', job_id=job.id, stage=stage.id if stage else none) }}" {% if config.TIMED_ENABLED %}data-live="{{ url_for('room.live', job_id=job.id) }}" data-save="{{ url_for('checkpoints.checkpoint', job_id=job.id, stage=stage.id if stage else none) }}"{% endif %}
+     data-warm="{{ url_for('room.warm') }}" data-speak="{{ url_for('room.speak') }}" data-hear="{{ url_for('room.hear', job_id=job.id) }}"
+     data-worklet="{{ url_for('static',filename='mic-worklet.js') }}">
+<script type="application/json" id="question-data">{{ questions|tojson }}</script>
+<script type="application/json" id="fresh-data">{{ fresh_prompts|tojson }}</script>
+<script type="application/json" id="report-data">{{ reports|tojson }}</script>
+<div class="call-grid">{{ video_stage() }}<section class="panel room-controls">
+<noscript><p>The call needs JavaScript. You can read and answer the job questions in <a href="{{url_for('practice',job_id=job.id,number=1)}}">written practice</a>.</p></noscript><div id="setup"><h2>Before we start</h2>{{setup_help(missing_audio)}}<p>Robin uses the {{ questions|length }} questions on your job page, in the same order. You can speak or type.</p>
+{% if config.TIMED_ENABLED %}
+<div id="saved-room" hidden><p id="saved-info"></p><button id="restore">Open saved practice</button> <button id="repeat-saved" class="light" hidden>Practise again and compare</button> <button id="forget" class="light">Delete saved practice</button></div>
+<label for="duration">Practice time</label><select id="duration"><option value="0">No time limit</option>{% for m in (30,45,60) %}<option value="{{ m }}" {% if stage and m==(45 if stage.kind=="work" else 30) %}selected{% endif %}>{{ m }} minutes</option>{% endfor %}</select>
+<label class="check"><input type="checkbox" id="keep"> Save my answers, background and job words here for seven days</label>
+{% endif %}
+<label for="practice-mode">Interview style</label><select id="practice-mode"><option value="mock">Mock interview · feedback at the end</option><option value="coach">Coaching · hints during practice</option></select>
+<label class="check"><input type="checkbox" id="auto-turn"{% if config.HANDS_FREE %} checked{% endif %}> {% if config.HANDS_FREE %}Hands-free interview{% else %}Listen after Robin speaks{% endif %}</label>
+{% if config.FAST_TURNS and config.HANDS_FREE %}<label class="check"><input id="long-pauses" type="checkbox"> Give me more time between words</label>{% endif %}
+<p class="hint">{% if config.HANDS_FREE %}After you start, allow the mic once. Speak after Robin. A quiet pause sends your answer. Mute any time to type.{% else %}Robin stops after a quiet pause. You still check your words.{% endif %}</p>
+<label class="check"><input type="checkbox" id="keep-clip"> Keep my last voice answer in this tab for replay</label>
+<label for="background">Your background <span>(optional)</span></label><textarea id="background" autocomplete="off" maxlength="2000" rows="2" placeholder="Your work, skills or a recent project"></textarea>
+<label for="terms">Job words <span>(you can edit these)</span></label><input id="terms" autocomplete="off" maxlength="300" value="{{ terms|join(', ') }}" placeholder="For example, SQL, API">
+<p class="hint">{% if word_check %}Robin listens for these words when you finish speaking. {% else %}Basic listening is on. You can use these words to fix the draft. {% endif %}Use commas between words. To change how Robin says a word, write SQL=sequel.</p>
+<p class="hint">Audio is used on this computer. The camera is a private mirror. With saving off, your answers clear when you leave or reload.</p>
+<button id="start" {% if config.TIMED_ENABLED %}disabled{% endif %}>Start interview</button></div>
+{% if config.TIMED_ENABLED %}<div id="session-bar" hidden><strong id="room-clock"></strong> <button id="pause" class="light">Pause</button></div>
+<div id="break" hidden><h2>Practice paused</h2><p>Your time has stopped. Recording is off.</p><button id="resume">Continue interview</button> <button class="light" id="save-leave" hidden data-destination="{{ url_for('job',job_id=job.id) }}">Save and leave</button></div>{% endif %}
+<div id="turn" hidden><p class="company" id="progress"></p><h2 id="prompt" tabindex="-1"></h2>
+<p id="last-spoken" class="hint" hidden></p><div id="credit"></div><button type="button" class="light" id="open-work" hidden>Open work sample</button><button type="button" class="light" id="fix-turn" hidden>Fix my last answer</button><div id="work-discussion" hidden><h3>Talk through your solution</h3><p id="work-question"></p><button type="button" class="light" id="hear-work">Hear the question</button>
+<label for="work-reply">Your answer to Robin</label><textarea id="work-reply" maxlength="2000" rows="2"></textarea><button type="button" class="light" id="save-work-reply">Use this answer</button></div><p id="coach-hint" class="hint" hidden></p><div class="turn-tools"><button type="button" id="replay" class="light">Hear again</button><button type="button" id="stop-voice" class="light" hidden>Stop sound</button></div>
+<p id="open-question" hidden></p>
+<label id="answer-label" for="room-answer">Your answer</label><textarea id="room-answer" autocomplete="off" aria-describedby="word-help" rows="4" maxlength="4000"></textarea>
+<p class="hint" id="live-caption" hidden></p><p class="hint" id="word-help"></p><div id="word-buttons" class="turn-tools"></div>
+<div class="turn-tools"><button id="mic" class="light">Use microphone</button><button id="send">Use these words</button></div>
+{% if config.TIMED_ENABLED %}<button id="skip" class="light" hidden>Skip this question</button>{% endif %}
+<button id="end" class="text-action">Finish early</button>
+</div>
+<div id="recap" hidden><h2 tabindex="-1" id="report-title">Your private report</h2><p id="coverage"></p><div id="review-status" role="status"></div><div id="priorities"></div><div id="entries"></div>
+<div class="turn-tools"><button id="repeat" class="light" hidden>Practise the whole list again</button><button id="download" class="light">Save report as text</button><a class="button" href="{{ url_for('job',job_id=job.id) }}">Leave room</a>
+{% if stage and stage.next %}<a class="button" href="{{ url_for('room.page',job_id=job.id,stage=stage.next.id) }}">Next round · {{stage.next.title}} →</a>{% endif %}</div>
+<button type="button" id="erase-room" class="text-action">End and delete this practice</button><p class="hint">A saved copy stays in your downloads after you leave.</p></div>
+<section id="voice-clip" hidden><h3>Your last voice answer</h3><audio id="clip-player" controls></audio><div><a id="save-clip" download="practice-answer.wav">Save audio file</a> <button type="button" id="delete-clip" class="light">Delete clip</button></div></section>
+<details id="company-notes" hidden><summary>Questions to ask the employer</summary><p>Keep questions here for the real interview. Only your saved practice and report include them.</p>{% if job.details %}<details><summary>Read the job details</summary><p class="answer-text">{{job.details}}</p></details>{% endif %}<label for="my-questions">My questions</label><textarea id="my-questions" maxlength="2000" rows="3"></textarea><button type="button" class="light" id="lookup-question">Look in the job post</button><p id="posting-answer" role="status"></p><button id="save-questions" class="light">Add to my report</button><p id="question-note"></p></details>
+</section></div>
+{{ pad() }}<dialog id="correct-dialog"><h2>Correct your answer</h2><p>Robin will check the new words. The report keeps your earlier answer and follow-up.</p><label for="correction">Corrected words</label><textarea id="correction" rows="5" maxlength="4000"></textarea><button id="apply-fix">Use corrected words</button> <button class="light" id="cancel-fix">Cancel</button></dialog><div class="room-bar"><label class="check"><input id="sound" type="checkbox" checked> Interviewer sound</label></div>
+{% if config.TIMED_ENABLED %}<small id="save-status"></small> <button class="light" id="retry-save" hidden>Try saving again</button>{% endif %}<p role="status" class="room-status" id="notice"></p>
+</div>
+{% endblock %}

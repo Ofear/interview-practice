@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}Practice · {{ job.company }}{% endblock %}{% block content %}
+<a class="back" href="{{ url_for('job', job_id=job.id) }}">← Job overview</a>
+<p class="company">{{ job.company }} · {{ job.role }}</p><h1>Practice</h1>
+<section class="panel practice"><div class="step"><span>Question {{ number }} of {{ pack.questions|length }}</span>
+<span class="origin {{ 'reported' if source and question.origin == 'Reported question' }}">{{ question.origin }}</span></div>
+<h2>{{ question.text }}</h2>
+{% if source %}<div class="credit"><a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.title }} ↗</a><small>{{ source.place }} · Published {{ source.published }}</small></div>{% endif %}
+{% if question.guide %}<details><summary>One way to answer</summary><p>{{ question.guide }}</p>{% if question.guide_url %}<a href="{{ question.guide_url }}" target="_blank" rel="noopener noreferrer">Read the answer source ↗</a>{% endif %}</details>{% endif %}
+<label for="answer">Try your answer</label><textarea autocomplete="off" maxlength="4000" id="answer" rows="4" placeholder="Say your answer out loud, or write it here."></textarea><p class="hint">The app checks your words on this computer. This writing page does not save them.</p>
+{% if config.ROOM_ENABLED %}
+<div data-plan="{{ plan_id }}" data-retry="{{ url_for('room.compare', job_id=job.id) }}" data-index="{{ number-1 }}" data-token="{{ session.token }}">
+<button id="practice-retry">Keep this answer and try again</button><p id="practice-result" role="status"></p><div id="practice-history"></div></div>
+<script defer src="{{ url_for('static', filename='comparison.js') }}"></script>
+<script defer src="{{ url_for('static', filename='practice-retry.js') }}"></script>{% endif %}
+<nav>{% if number > 1 %}<a href="{{ url_for('practice', job_id=job.id, number=number-1) }}">Back</a>{% endif %}
+{% if number < pack.questions|length %}<a class="button" href="{{ url_for('practice', job_id=job.id, number=number+1) }}">Next question →</a>{% else %}<a class="button" href="{{ url_for('job', job_id=job.id) }}">Finish practice</a>{% endif %}</nav>
+</section>{% endblock %}

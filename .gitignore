@@ -1,0 +1,32 @@
+.venv/
+__pycache__/
+*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.claude/
+.codex/
+# local data, models and recordings never belong in the repo
+*.sqlite
+*.sqlite3
+*.db
+*.gguf
+*.onnx
+*.bin
+*.pt
+*.pth
+*.safetensors
+*.wav
+models/
+checkpoints/
+recordings/
+# stock voice clips (build with art/make_followup_videos.py)
+static/robin/welcome.webm
+static/robin/followups/
+static/robin/natural/

@@ -1,0 +1,36 @@
+{% macro stage() %}
+<section class="call-stage" aria-label="Interview video">
+<div class="studio" aria-label="AI interviewer">
+  <span class="stage-status" id="media-state">Ready</span>
+  {% if config.HUMAN_AVATAR %}<div class="human-robin" role="img" aria-label="Robin, a computer-made human interviewer">
+    <img src="{{url_for('static',filename='robin/robin.webp')}}" alt="" width="960" height="576">
+    <canvas width="960" height="576" data-film="{{url_for('static',filename='robin/speech.webm' if config.NATURAL_MOTION else 'robin/robin.webm')}}" data-natural-motion="{{1 if config.NATURAL_MOTION else 0}}" aria-hidden="true" hidden></canvas>
+    {% if config.SPEAKING_AVATAR %}<video class="speaking-robin" data-first-word-lips="{{1 if config.FIRST_WORD_LIPS else 0}}" playsinline hidden aria-hidden="true"></video>{% endif %}
+  </div>{% else %}<div class="portrait" aria-hidden="true"><div class="shoulders"></div><div class="neck"></div><div class="head"><div class="visor"><i></i><i></i><span id="mouth"></span></div></div></div>
+  {% endif %}<div class="self-tile"><span class="self-initial" aria-hidden="true">Y</span><video id="camera-view" muted playsinline hidden aria-label="Your private camera preview"></video><small>You <span id="self-label">· Camera off</span></small></div>
+  <div class="stage-name"><strong>Robin</strong><span>AI interviewer</span></div>
+  <p id="stage-caption" class="stage-caption" hidden></p>
+</div>
+<div class="call-dock" aria-label="Call controls">
+<button id="dock-mic" type="button" class="device" aria-pressed="false"><i class="glyph mic-glyph" aria-hidden="true"></i><span>Microphone</span></button>
+<button id="camera" type="button" class="device" aria-pressed="false"><i class="glyph cam-glyph" aria-hidden="true"></i><span>Show my camera</span></button>
+<button id="captions" type="button" class="device" aria-pressed="true"><i class="glyph cc-glyph" aria-hidden="true">CC</i><span>Captions</span></button>
+<button id="expand-stage" type="button" class="device" aria-pressed="false"><i class="glyph expand-glyph" aria-hidden="true">⛶</i><span>Full screen</span></button>
+<button id="dock-pause" type="button" aria-label="Pause interview" hidden><i class="glyph" aria-hidden="true">Ⅱ</i><span>Pause</span></button>
+<button id="dock-end" class="leave-call" type="button" hidden>End call</button>
+</div>
+<div class="device-check" id="device-check"><button id="test-mic" class="light" type="button">Test microphone</button><meter id="mic-level" min="0" max="1" value="0" aria-label="Microphone level" hidden></meter><button id="test-speaker" class="light" type="button">Test speaker</button><span id="device-message" role="status"></span></div>
+</section>
+{% endmacro %}
+{% macro pad() %}
+<aside id="work-panel" class="work-panel" hidden aria-labelledby="work-title">
+<div class="work-heading"><h2 id="work-title">Work sample</h2><button type="button" class="light" id="close-work">Back to call</button></div>
+<small id="work-credit"></small><button type="button" class="light" id="pop-work">Open in a separate window</button><p id="work-brief"></p><label for="work-answer">Your solution</label>
+<textarea id="work-answer" maxlength="8000" rows="9" spellcheck="false" placeholder="Write your answer, steps or code."></textarea>
+<p id="work-status" class="hint">Use this solution before you leave this question. Code stays as text.</p>
+<button type="button" id="use-work">Use this solution</button> <button type="button" class="light" id="draft-work">Keep private draft</button></aside>
+{% endmacro %}
+
+{% macro setup_help(missing) %}
+{% if missing %}<p class="setup-help"><strong>Voice setup is missing files for {{missing|join(" and ")}}.</strong> You can read and type now. To add voice on this computer, run <code>uv run --locked python setup_voice.py</code> in the app folder.</p>{% endif %}
+{% endmacro %}

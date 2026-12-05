@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block title %}{{ job.role }} · Interview practice{% endblock %}{% block content %}
+<a class="back" href="{{ url_for('home') }}">← All jobs</a><p class="company">{{ job.company }}</p><h1>{{ job.role }}</h1>
+<div class="layout"><section class="panel">{% if config.ROOM_ENABLED %}<section class="round-list" id="rounds"><h2>Interview rounds</h2><p>Practise one session at a time. These are Robin’s practice rounds for this job.</p>
+{% for r in rounds %}<details><summary>{{ r.position }}. {{ r.title }}{% if r.status %} · {{ r.status }}{% endif %}</summary><ul>{% for q in r.questions %}<li>{{ q.text }} <small>{{ q.origin }}</small></li>{% endfor %}</ul>
+<a href="{{ url_for('room.page',job_id=job.id,stage=r.id) }}">Open round {{ r.position }} →</a></details>{% endfor %}
+<details><summary>Add another round</summary><form method="post" action="{{ url_for('more_rounds',job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}">
+<label for="round-title">Round name</label><input required id="round-title" name="title" maxlength="80"><label for="kind">Type of interview</label><select id="kind" name="kind">{% for kind, title in kinds.items() %}<option value="{{kind}}">{{title}}</option>{% endfor %}</select> <details><summary>Pick questions from this job</summary><p>Leave these empty to let Robin choose.</p>{% for question in pack.questions %}<label class="check"><input type="checkbox" name="question" value="{{loop.index0}}"> {{question.text}}</label>{% endfor %}</details><button>Add round</button></form></details></section>{% endif %}<h2>All job questions</h2>
+{% if config.ROOM_ENABLED %}<p><a class="button" href="{{ url_for('room.page', job_id=job.id) }}">Meet the interviewer →</a></p>{% endif %}
+<a class="button" href="{{ url_for('practice', job_id=job.id, number=1) }}">Start practice →</a>
+<ol class="questions">{% for q in pack.questions %}<li><span class="origin {{ 'reported' if q.origin == 'Reported question' }}">{{ q.origin }}</span><a href="{{ url_for('practice', job_id=job.id, number=loop.index) }}">{{ q.text }}</a></li>{% endfor %}</ol></section>
+<aside><h2>Interview reports</h2>
+<p>{% if not pack.online %}Web search was off.{% elif pack.limited %}Some sites did not return usable results.{% else %}Web search finished.{% endif %} Prepared {{ pack.checked }}.</p>
+{% if pack.reports %}<p>Reports published in the past 12 months. The interview itself may be older.</p>
+{% for r in pack.reports %}<article class="source"><small>{{ r.kind }} · {{ r.place }}</small><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }} ↗</a><p>{{ r.note }}</p><small>Published {{ r.published }}{% if r.interview_month %} · Interview in {{ r.interview_month }}{% endif %}<br>{{ r.origin }}</small></article>{% endfor %}
+{% else %}<p><strong>No recent report matched this company and role.</strong> Your practice uses the job details.</p>{% endif %}
+<details><summary>Manage saved job</summary><p>This job and its questions are saved on this computer.</p>
+<form method="post" action="{{ url_for('delete', job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}"><button class="quiet">Delete this job</button></form></details>
+</aside></div>{% endblock %}
