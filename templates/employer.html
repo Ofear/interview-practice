@@ -1,0 +1,120 @@
+{% from "call.html" import stage as video_stage, pad, setup_help %}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Employer rehearsal · Robin</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='room.css') }}">
+<script defer src="{{ url_for('static', filename='robin.js') }}"></script>
+<script defer src="{{ url_for('static', filename='interview-turn.js') }}"></script>
+<script defer src="{{ url_for('static', filename='room-media.js') }}"></script>
+<script defer src="{{ url_for('static', filename='call.js') }}"></script>
+<script defer src="{{ url_for('static', filename='employer.js') }}"></script></head><body>
+{% macro token() %}<input type="hidden" name="token" value="{{ session.token }}">{% endmacro %}
+<header><div class="bar"><a class="brand" href="{{ url_for('home') }}">Robin · Employer room</a>
+{% if session.reviewer or session.applicant %}<form method="post" action="{{ url_for('logout') }}">{{ token() }}<button class="light">Sign out</button></form>{% endif %}</div></header>
+<main><p class="company">Local rehearsal · Use made-up answers</p>
+{% if session.return_code and view in ('answer','report') and not staff %}
+<details><summary>Your private return code</summary><p>Keep this code if you want to return on another browser. The first invite closes when you accept.</p>
+<label for="return-code">Your code</label><input id="return-code" readonly value="{{ session.return_code }}"></details>{% endif %}
+{% if view == 'login' %}
+<h1>Open your interview room</h1>{% if message %}<p role="status">{{ message }}</p>{% endif %}<form class="panel practice" method="post" action="{{ url_for('login') }}">{{ token() }}
+<label for="code">Invite, return or reviewer code</label><input id="code" type="password" required name="code" maxlength="160" autocomplete="off">
+<button>Open room</button></form>
+{% elif view == 'desk' %}
+<h1>{{ who.company }} interviews</h1><p>Signed in as {{ who.name }}.</p>
+<div class="layout"><section class="panel"><h2>Hiring rounds</h2>
+{% for round in rounds %}<form method="post" action="{{ url_for('invite', key=round.id) }}">{{ token() }}
+<p><strong>{{ round.role }}</strong> · {{ round.stage }}</p><button>Create a fresh invite</button></form>{% else %}<p>Create a round to make your first invite.</p>{% endfor %}
+{% if seats %}<h2>Invites and reports</h2><ul class="jobs">{% for seat in seats %}<li>{{ seat.role }} · {{ 'Answers ready' if seat.submitted else 'Waiting for answers' }}
+<a href="{{ url_for('report', key=seat.id) }}">Review interview {{ loop.revindex }}</a>
+{% if not seat.claimed %}<a href="{{ url_for('join') }}#invite={{ make_code(seat.id) }}">Applicant link {{ loop.revindex }}</a>{% endif %}</li>{% endfor %}</ul>{% endif %}</section>
+<section class="panel"><h2>New hiring round</h2><form method="post" action="{{ url_for('new_round') }}">{{ token() }}
+<label for="role">Job title</label><input id="role" name="role" required maxlength="120">
+<label for="stage-name">Round name</label><input id="stage-name" name="stage" list="round-types" maxlength="80" value="First conversation" required>
+<datalist id="round-types">{% for stage in stages %}<option value="{{stage}}">{% endfor %}</datalist>
+<label for="round-time">Planned time</label><select id="round-time" name="minutes">{% for n in (30,45,60) %}<option value="{{n}}" {% if n==45 %}selected{% endif %}>{{n}} minutes</option>{% endfor %}</select>
+<p>Set the same questions and answer guide for everyone in this round.</p>
+{% for i in range(8) %}{% if i %}<details><summary>Add question {{ i+1 }}</summary>{% endif %}
+<label for="skill{{ i }}">Skill</label><input name="skill{{ i }}" id="skill{{ i }}" maxlength="100" {% if not i %}required{% endif %}>
+<label for="question{{ i }}">Interview question</label><textarea name="question{{ i }}" id="question{{ i }}" maxlength="500" {% if not i %}required{% endif %}></textarea>
+<label for="guide{{ i }}">What could a good answer show?</label><textarea name="guide{{ i }}" id="guide{{ i }}" maxlength="600" {% if not i %}required{% endif %}></textarea>
+<details><summary>Follow-up or side task for this question</summary><label for="follow{{i}}">Approved follow-up</label><textarea id="follow{{i}}" name="follow{{i}}" maxlength="500"></textarea>
+<label for="work{{i}}">Work sample brief</label><textarea id="work{{i}}" name="work{{i}}" maxlength="1500" placeholder="The side panel opens at this question for every applicant."></textarea></details>
+{% if i %}</details>{% endif %}{% endfor %}<button>Create round</button></form></section></div>
+{% elif view == 'consent' %}
+<h1>Interview for {{ row.role }}</h1><div id="employer-lobby" class="call-room" data-fast-turns="{{1 if config.FAST_TURNS else 0}}" data-handsfree="{{1 if config.HANDS_FREE else 0}}" data-samples="{{1 if config.WORK_SAMPLES else 0}}" data-tools="{{1 if config.CALL_TOOLS else 0}}"><div class="call-grid">{{ video_stage() }}<section class="panel"><h2>Before you join</h2>{{setup_help(missing_audio)}}<p>Round {{row.position}} · {{row.stage}} · {{row.minutes}} minutes planned</p>
+<p>{{ row.name }} at {{ row.company }} will read your confirmed answers to review the skills for this role. This room saves your first confirmed answers, any correction and the written review until {{ row.expires|utc }}.</p>
+<p>You can see your feedback, fix an answer or delete this interview. Only the reviewer sees their decision note. A person makes the decision. Audio stays on this computer. Your camera is a private mirror. Only you can see your saved answers until you send them.</p>
+<p>You can type or skip a question. You can also ask {{ row.name }} for a person-led interview.</p>
+<form method="post" action="{{ url_for('accept') }}">{{ token() }}
+{% if config.HANDS_FREE %}<label class="check"><input type="checkbox" name="voice" value="yes" checked>Hands-free interview</label><p>Speak after Robin. A quiet pause saves your words for this interview. Mute any time to type. You choose when to share your answers.</p>{% endif %}
+<label class="check"><input type="checkbox" name="consent" value="yes" required>I agree to share my confirmed answers with {{ row.name }}.</label>
+<button>Start interview</button></form>
+<details><summary>Decline this invite</summary><form method="post" action="{{ url_for('delete') }}">{{ token() }}
+<label class="check"><input type="checkbox" name="delete" value="yes" required>Remove this invite.</label>
+<button class="quiet">Decline and remove invite</button></form></details></section></div><p id="notice" role="status"></p><p id="live-caption" hidden></p><button id="stop-voice" hidden>Stop sound</button></div>
+{% elif view == 'answer' %}
+<h1>{{ row.role }}</h1><p>Round {{row.position}} · {{row.stage}}</p>
+<div class="call-room" id="employer-room" data-fast-turns="{{1 if config.FAST_TURNS else 0}}" data-handsfree="{{1 if config.HANDS_FREE else 0}}" data-samples="{{1 if config.WORK_SAMPLES else 0}}" data-tools="{{1 if config.CALL_TOOLS else 0}}" data-token="{{ session.token }}" data-live="{{url_for('live')}}" data-save="{{url_for('progress')}}" data-minutes="{{row.minutes}}" data-speak="{{ url_for('speak') }}" data-hear="{{ url_for('hear') }}" data-worklet="{{ url_for('static', filename='mic-worklet.js') }}">
+<script type="application/json" id="saved-progress">{{ saved|tojson }}</script>
+<div class="call-grid">{{ video_stage() }}
+<section class="panel room-controls"><div id="hiring-bar" hidden><strong id="hiring-clock"></strong> <button type="button" id="hiring-pause" class="light">Pause</button></div>
+<div id="hiring-break" hidden><h2>Interview paused</h2><p id="break-state">Devices are off. Your place is saved.</p><button id="hiring-resume" type="button">Continue interview</button></div>
+<p id="notice" role="status"></p><button id="stop-voice" class="light" type="button" hidden>Stop speaking</button><p id="live-caption" hidden></p>
+<noscript><p>You can type your answers below. Keep this page open until you send them.</p></noscript>
+<form id="responses" method="post" action="{{ url_for('save_answers') }}">{{ token() }}
+<input name="revision" type="hidden" value="{{ row.revision }}"><input name="draft_version" type="hidden" value="{{saved.version}}">
+{% for q in plan %}{% set n=loop.index0 %}{% set fields=saved.responses.get(n|string,{}) %}<section class="hiring-question" data-index="{{ n }}">
+<p>Question {{ loop.index }} of {{ plan|length }} · {{ q.skill }}</p><h2 tabindex="-1">{{ q.question }}</h2>
+<label for="answer{{ n }}">Your answer</label><textarea id="answer{{ n }}" name="answer{{ n }}" rows="4" maxlength="4000">{{fields.answer|default('')}}</textarea>
+{% if q.follow %}<details class="follow-field"><summary>Follow-up · {{q.follow}}</summary><label for="reply{{n}}">Your follow-up answer</label><textarea id="reply{{n}}" name="follow{{n}}" maxlength="4000">{{fields.follow|default('')}}</textarea></details>{% endif %}
+{% if q.work %}<div class="task-field" data-brief="{{q.work}}"><label for="solution{{n}}">Work sample · {{q.work}}</label><textarea id="solution{{n}}" name="work{{n}}" maxlength="8000">{{fields.work|default('')}}</textarea></div>{% endif %}
+<input type="hidden" name="unasked{{n}}" value="no"><div class="voice-actions" hidden><button type="button" class="light hear">Hear question</button> <button type="button" class="light record">Use microphone</button></div>
+{% if not loop.last %}<button type="button" class="next" hidden>Next question</button>{% endif %}
+{% if not loop.first %}<button type="button" class="light previous" hidden>Previous question</button>{% endif %}
+</section>{% endfor %}
+<p>Check your words. Next saves this answer for you. Send shares your answers with {{row.name}}.</p><button id="finish-interview">Send confirmed answers</button></form>
+<button id="open-work" type="button" class="light" hidden>Open work sample</button>
+<label class="check"><input id="auto-turn" type="checkbox"{% if config.HANDS_FREE and session.get('voice_interview') %} checked{% endif %}> {% if config.HANDS_FREE %}Hands-free interview · send spoken answers to Robin after a pause{% else %}Listen after Robin speaks. Stop after a quiet pause.{% endif %}</label>
+{% if config.FAST_TURNS and config.HANDS_FREE %}<label class="check"><input id="long-pauses" type="checkbox"> Give me more time between words</label>{% endif %}
+<label class="check"><input id="sound" type="checkbox" checked> Interviewer sound</label>
+</section></div>{{pad()}}
+<dialog id="finish-dialog"><h2>End this interview?</h2><p>Send the words you confirmed. Later questions will appear as not asked.</p>
+<button type="button" id="share-early">Send and finish</button> <button type="button" id="stay-call" class="light">Stay in call</button></dialog></div>
+{% elif view == 'report' %}
+{% if staff %}<a href="{{ url_for('desk') }}">Back to hiring rounds</a>{% endif %}
+<h1 data-finished-report>{{ 'Hiring team report' if staff else 'Your interview report' }}</h1><p>Round {{row.position}} · {{row.stage}} · {{ row.role }} · {{ row.company }} · Reviewer: {{ row.name }}</p>
+{% if not answers %}<p>Waiting for confirmed answers.</p>{% else %}
+<section class="panel practice">
+{% for q in plan %}{% set i = loop.index0 %}<article id="answer-{{ i }}"><h2>{{ q.skill }}</h2><p>{{ q.question }}</p>
+{% if answers[i].current %}<blockquote>{{ answers[i].current }}</blockquote>{% else %}<p>{{ "Not asked." if answers[i].unasked else "No main answer submitted." if answers[i].work or answers[i].follow else "Skipped." }}</p>{% endif %}
+{% if answers[i].at is defined %}<small>Session time {{ "%d:%02d"|format(answers[i].at//60, answers[i].at%60) }}</small>{% endif %}
+{% for key,label in [("follow","Follow-up"),("work","Work sample")] %}{% if q[key] %}<h3>{{label}}</h3><p>{{q[key]}}</p><pre class="answer-text">{{answers[i][key] or "No answer submitted."}}</pre>{% if answers[i].get("first_"+key, "")!=answers[i].get(key,"") %}<details><summary>First submitted {{label|lower}}</summary><pre>{{answers[i].get("first_"+key) or "No answer submitted."}}</pre></details>{% endif %}{% endif %}{% endfor %}
+<small>Confirmed {{ answers[i].updated|utc }}</small>
+{% if answers[i].current != answers[i].first %}<details><summary>First answer</summary><p>{{ answers[i].first or 'Skipped' }}</p></details>{% endif %}
+<details><summary>Answer guide</summary><p>{{ q.guide }}</p></details>
+{% if review %}<p><strong>{{ review[i].rating }}</strong></p>{% if review[i].quote %}<a href="#answer-{{ i }}">“{{ review[i].quote }}”</a><p>{{ review[i].feedback }}</p>{% endif %}{% endif %}</article>{% endfor %}
+{% if not review %}<p>Feedback will appear after {{ row.name }} reviews these answers.</p>{% endif %}
+</section>
+{% if staff %}
+<section class="panel practice"><h2>{{ 'Update your review' if review else 'Record your review' }}</h2>
+<form method="post" action="{{ url_for('save_review', key=row.id) }}">{{ token() }}<input type="hidden" name="revision" value="{{ row.revision }}">
+{% for q in plan %}{% set i=loop.index0 %}{% if answers[i].current or answers[i].work or answers[i].follow %}<h3>{{ q.skill }}</h3>
+<label for="rating{{ i }}">What does this answer show?</label><select id="rating{{ i }}" name="rating{{ i }}" required><option value="">Choose</option>{% for rating in ratings %}<option {% if review and review[i].rating==rating %}selected{% endif %}>{{ rating }}</option>{% endfor %}</select>
+<label for="quote{{ i }}">Exact words that support your finding</label><textarea id="quote{{ i }}" name="quote{{ i }}" required maxlength="4000">{{ review[i].quote if review else '' }}</textarea>
+<label for="feedback{{ i }}">Feedback and a next step for the applicant</label><textarea id="feedback{{ i }}" name="feedback{{ i }}" required maxlength="600">{{ review[i].feedback if review else '' }}</textarea>
+{% endif %}{% endfor %}
+<label for="decision">Your decision · hiring team only</label><select id="decision" name="decision" required><option value="">Choose</option>{% for d in decisions %}<option {% if row.decision==d %}selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+<label for="note">Reason · hiring team only</label><textarea id="note" name="note" required maxlength="600">{{ row.note or '' }}</textarea>
+<button>Save review as {{ row.name }}</button></form></section>
+{% else %}
+<details><summary>Correct your answers</summary><p>Your reviewer will see your first answer and the change. They will need to review your new words.</p>
+<form method="post" action="{{ url_for('save_answers') }}">{{ token() }}<input type="hidden" name="revision" value="{{ row.revision }}">
+{% for q in plan %}<label for="fix{{ loop.index0 }}">{{ q.question }}</label><textarea id="fix{{ loop.index0 }}" name="answer{{ loop.index0 }}" maxlength="4000">{{ answers[loop.index0].current }}</textarea>{% set i=loop.index0 %}{% for key in ["follow","work"] %}{% if q[key] %}<label for="correct-{{key}}{{i}}">{{q[key]}}</label><textarea id="correct-{{key}}{{i}}" name="{{key}}{{i}}" maxlength="{{8000 if key=='work' else 4000}}">{{answers[i].get(key,'')}}</textarea>{% endif %}{% endfor %}{% endfor %}
+<button>Save corrections</button></form></details>{% endif %}
+{% endif %}
+{% if staff and history|length>1 %}<section class="panel"><h2>Rounds in this interview process</h2><ol>{% for r in history %}<li value="{{r.position}}"><a href="{{url_for('report',key=r.interview)}}">{{r.stage}}</a></li>{% endfor %}</ol></section>{% endif %}
+{% if staff and row.decision in decisions[:2] and (not history or history[-1].position==row.position) %}<section class="panel"><h2>Invite to round {{row.position+1}}</h2>
+<form method="post" action="{{url_for('next_round',key=row.id)}}">{{token()}}<label for="next-round">Choose a saved round</label><select id="next-round" name="round">{% for r in rounds %}<option value="{{r.id}}">{{r.role}} · {{r.stage}}</option>{% endfor %}</select> <button>Create next invite</button></form></section>{% endif %}
+<details><summary>Delete this interview</summary><form method="post" action="{{ url_for('delete', key=row.id) if staff else url_for('delete') }}">{{ token() }}
+<label class="check"><input type="checkbox" name="delete" value="yes" required>Remove both reports and this invite.</label><button class="quiet">Delete interview</button></form></details>
+{% endif %}</main></body></html>

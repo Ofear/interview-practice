@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block content %}
+<h1>Add a job</h1>
+<div class="layout"><form class="panel" id="add-job" action="{{ url_for('add_job') }}" method="post">
+<input type="hidden" name="token" value="{{ session.token }}"><input type="hidden" name="entry" value="{{ entry }}">
+<label for="company">Company</label><input id="company" name="company" required maxlength="100" placeholder="e.g. Acme">
+<label for="role">Job title</label><input id="role" name="role" required maxlength="100" placeholder="e.g. Forward Deployed Engineer">
+<label for="details">Job details <span>(optional)</span></label><textarea id="details" name="details" rows="5" maxlength="8000" placeholder="Paste the job post or the skills you want to practise."></textarea>
+{% if enabled %}<label class="check"><input type="checkbox" name="online" checked> Search for recent company interviews</label>
+<p class="hint">Only the company and job title go into web search. We look for reports published in the past 12 months.</p>
+{% else %}<p class="hint">Web search is off. You can still practise with saved sources and job details.</p>{% endif %}
+<button type="submit">Add job and prepare practice</button><p class="status" role="status"></p>
+</form>
+<aside><h2>Saved jobs</h2>{% if jobs %}<ul class="jobs">{% for j in jobs %}<li><a href="{{ url_for('job', job_id=j.id) }}">{{ j.role }}<small>{{ j.company }}</small></a></li>{% endfor %}</ul>{% else %}<p>Your jobs will appear here. You can open them again when you are offline.</p>{% endif %}</aside></div>
+{% endblock %}
