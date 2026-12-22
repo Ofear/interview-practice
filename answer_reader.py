@@ -357,6 +357,8 @@ class AnswerReader:
             plain = [pool.submit(self.plain_text, piece) for piece in parts]
             checked = [pool.submit(self.checker.check, piece, names) for piece in parts]
             texts = [text.result() for text in plain]
+            if not any(texts):
+                return texts  # Only room noise. The name check would try again and again.
             deadline = time.monotonic() + self.check_wait(len(parts))
             small = self.checker.normally_small
             return [self.merged(text, later, deadline, small) for text, later in zip(texts, checked)]

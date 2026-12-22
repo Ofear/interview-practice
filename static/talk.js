@@ -8,7 +8,7 @@ class Talk {
     question: ["Hmm, let me think.", "Hmm, good question."],
     plain: ["Mm-hm.", "Right.", "Okay."]
   };
-  static REACTION_AFTER_MS = 450;
+  static REACTION_AFTER_MS = 1100;
   static SOUND = "audio/wav";
   static QUIET_AFTER_MS = 25000;
   static MOST_QUIET_TOPICS = 2;
@@ -38,10 +38,18 @@ class Talk {
   // A quiet room after your last word is sometimes read as "Mm-hmm." or "Yeah."
   static withoutLastSound(words) { return words.replace(/(?<=[.?!])\s+(?:mm-?hmm|mm-hm|uh-huh|hmm|yeah)[.!]?$/i, ""); }
 
-  // The first sentence is ready sooner than the whole reply. The rest is made while she says it.
+  // The first sentence is ready sooner than the whole reply. The next part is made while she says the one before.
   static speechParts(text) {
-    const first = /^.{2,140}?[.!?](?=\s)/.exec(text)?.[0];
-    return first ? [first, text.slice(first.length).trim()] : [text];
+    const parts = [];
+    let rest = text.trim();
+    while (rest) {
+      const shortest = parts.length ? 40 : 2;
+      const part = new RegExp(`^.{${shortest},}?[.!?](?=\\s)`).exec(rest)?.[0];
+      if (!part || (!parts.length && part.length > 141)) break;
+      parts.push(part);
+      rest = rest.slice(part.length).trim();
+    }
+    return rest ? [...parts, rest] : parts;
   }
 
   constructor(room) {
@@ -50,8 +58,10 @@ class Talk {
     this.media = new RoomMedia(room, text => this.notice(text));
     this.call = new CallControls(room, this.media, {
       mic: () => this.toggleMic(), listen: () => this.listen(), end: () => this.end(),
-      cancelMic: keepStream => this.media.cancelMic(false, keepStream)
+      cancelMic: keepStream => this.media.cancelMic(false, keepStream), youSpeak: speech => this.youSpeak(speech)
     });
+    // A wrong guess is cheap here: when you go on, Robin stops and listens.
+    this.media.quickPauses = {sure:.7, unsure:1.8};
     this.call.state(false, true);
     this.reset();
     this.bind();
@@ -67,6 +77,9 @@ class Talk {
     this.keepNothing = false;
     this.quietCount = 0;
     this.waiting = false;
+    this.goesOn = false;
+    this.unanswered = "";
+    this.beforeTurn = null;
     this.preview = null;
     this.lastReaction = "";
     this.version = (this.version || 0) + 1;
@@ -87,7 +100,7 @@ class Talk {
     this.el("sound").addEventListener("change", () => {
       if (this.el("sound").checked) return;
       this.media.clearPrepared();
-      if (this.active) this.interrupt();
+      if (this.active) this.goOnInWriting();
     });
     this.room.addEventListener("interviewer-finished", () => this.prepareReactions());
     this.el("remember").onchange = () => { this.opening = this.loadOpening(); };
@@ -97,7 +110,7 @@ class Talk {
     };
     this.el("memory-list").onclick = event => { if (event.target.dataset?.forget !== undefined) this.forget(event.target.closest("li")); };
     this.el("forget-all").onclick = () => this.forgetAll();
-    this.room.addEventListener("voice-preview", ({detail}) => this.prepareReply(detail.preview, Talk.withoutLastSound(detail.text)));
+    this.room.addEventListener("voice-preview", ({detail}) => this.prepareReply(detail.preview, this.wholeTurn(Talk.withoutLastSound(detail.text))));
     this.quietTimer = setInterval(() => this.checkQuiet(), 1000);
     window.addEventListener("pagehide", () => {
       if (this.active) this.saveMemory(true);
@@ -105,10 +118,41 @@ class Talk {
     });
   }
 
-  async post(name, body, signal) {
-    const response = await this.media.post(this.room.dataset[name],
+  ask(name, body, signal) {
+    return this.media.post(this.room.dataset[name],
       {...body, job:this.room.dataset.job, remember:this.el("remember").checked}, false, signal);
+  }
+
+  async post(name, body, signal) {
+    const response = await this.ask(name, body, signal);
     return response.status === 204 ? null : response.json();
+  }
+
+  // Robin's reply comes in two steps: her first sentence, then the whole turn.
+  // You can take a spoken turn back, so a newer turn may stop its reply (preview).
+  askRobin(words, spoken, controller = new AbortController()) {
+    let tellFirst;
+    const first = new Promise(resolve => { tellFirst = resolve; });
+    const turn = this.readReply(words, spoken, controller.signal, tellFirst).catch(() => null);
+    turn.then(() => tellFirst(""));
+    first.then(text => { if (text && !controller.signal.aborted) this.media.prepare({text}, "prepared", Talk.SOUND); });
+    return {first, turn, controller};
+  }
+
+  async readReply(words, spoken, signal, tellFirst) {
+    const response = await this.ask("dialogue", {...this.request(words), spoken, early:true, preview:spoken}, signal);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("No whole reply");
+      const lines = (text + value).split("\n");
+      text = lines.pop();
+      for (const line of lines.map(row => JSON.parse(row))) {
+        if (line.first) tellFirst(line.first);
+        else return line.turn;
+      }
+    }
   }
 
   warm() {
@@ -164,9 +208,9 @@ class Talk {
   // Robin can think while you pause. If you go on speaking, this reply is thrown away.
   prepareReply(preview, words) {
     if (!this.active || this.waiting || !this.call.handsFree || words.length > 4000) return;
-    const reply = this.post("dialogue", {...this.request(words), spoken:true, preview:true}, preview.controller.signal).catch(() => null);
+    const reply = this.askRobin(words, true, preview.controller);
     this.preview = {preview, words, reply};
-    reply.then(turn => {
+    reply.turn.then(turn => {
       if (turn?.say && !preview.controller.signal.aborted && this.preview?.preview === preview) this.prepareSpeech(turn.say);
     });
   }
@@ -181,18 +225,110 @@ class Talk {
     }
   }
 
-  prepareSpeech(text) {
-    const [first, rest] = Talk.speechParts(text);
-    if (!rest) return this.media.prepare({text:first}, "probe");
-    this.media.prepare({text:first}, "prepared", Talk.SOUND);
-    this.media.prepare({text:rest}, "probe");
+  // Two parts can be ready at the same time. Only the last part gets a face video, so the others start fast.
+  preparePart(parts, place) {
+    if (place >= parts.length) return;
+    const isLast = place === parts.length - 1;
+    const withVideo = isLast && this.media.canShowVideo();
+    this.media.prepare({text:parts[place]}, place % 2 ? "probe" : "prepared", withVideo ? undefined : Talk.SOUND);
   }
 
-  speak(text) {
-    this.prepareSpeech(text);
-    const [first, rest] = Talk.speechParts(text);
-    if (!rest) return this.media.speak(first);
-    return this.media.speak(first, {text:first}, false, () => this.media.speak(rest));
+  prepareSpeech(text) {
+    const parts = Talk.speechParts(text);
+    this.preparePart(parts, 0);
+    this.preparePart(parts, 1);
+  }
+
+  // Ends when Robin said the whole part. After an interruption it never ends, and nothing follows.
+  sayPart(part, saidBefore = "") {
+    this.saidBefore = saidBefore;
+    return new Promise(resolve => {
+      this.endPart = resolve;
+      this.media.speak(part, {text:part}, false, () => {
+        this.saidBefore = saidBefore + part + " ";
+        resolve();
+      });
+    });
+  }
+
+  sayFirst(first) {
+    this.media.robinHeardAt = 0;
+    this.isTalking = true;
+    this.call.caption(first);
+    return this.sayPart(first);
+  }
+
+  async speak(text, alreadySaying) {
+    const parts = Talk.speechParts(text);
+    const sendId = this.sendId;
+    this.isTalking = true;
+    if (!alreadySaying) {
+      this.prepareSpeech(text);
+      this.media.robinHeardAt = 0;
+    } else this.preparePart(parts, 1);
+    for (let place = 0; place < parts.length; place++) {
+      if (place) await this.media.openMic?.untilQuiet();
+      if (sendId !== this.sendId || !this.active) return;
+      const saidBefore = parts.slice(0, place).map(part => part + " ").join("");
+      const saying = place === 0 && alreadySaying ? alreadySaying : this.sayPart(parts[place], saidBefore);
+      this.preparePart(parts, place + 1);
+      await saying;
+      if (sendId !== this.sendId || !this.active) return;
+    }
+    this.isTalking = false;
+    this.room.dispatchEvent(new Event("interviewer-finished"));
+  }
+
+  // Words that Robin did not answer yet, because you went on speaking.
+  wholeTurn(words) { return [this.unanswered, words].filter(Boolean).join(" ").slice(0, 4000); }
+
+  // You speak while Robin thinks or speaks.
+  youSpeak(speech) {
+    if (this.media.transcribing) {
+      this.goesOn = true;
+      return;
+    }
+    const isSameTurn = this.beforeTurn && OpenMic.isTurnGoingOn(speech, this.media.robinHeardAt);
+    if (isSameTurn || (this.waiting && !this.isTalking)) this.takeTurnBack();
+    else this.cutLine();
+    this.stopTalking();
+    this.listen();
+  }
+
+  // The next parts of her line must not follow.
+  stopTalking() {
+    this.isTalking = false;
+    this.sendId = (this.sendId || 0) + 1;
+    this.media.stopVoice();
+    this.endReaction?.();
+  }
+
+  // Your turn was not over. Robin forgets her reply and waits for the rest of your words.
+  takeTurnBack() {
+    const {words, rowsOnPage, ...before} = this.beforeTurn;
+    this.replyRequest?.abort();
+    Object.assign(this, before);
+    this.waiting = false;
+    this.beforeTurn = null;
+    this.unanswered = words;
+    const log = this.el("talk-log");
+    while (log.children.length > rowsOnPage) log.lastElementChild.remove();
+  }
+
+  // Robin remembers only the part of her line that you heard.
+  cutLine() {
+    if (!this.isTalking) return;
+    const said = (this.saidBefore + this.media.wordsSaid()).trim() + " …";
+    // Her first sentence can start before the whole reply is there.
+    if (this.waiting) {
+      this.waiting = false;
+      this.replyRequest?.abort();
+      this.rows.push({you:this.beforeTurn.words.slice(0, 1200), robin:said});
+      return this.show("Robin", said);
+    }
+    this.rows[this.rows.length - 1] = {...this.rows.at(-1), robin:said};
+    const line = this.el("talk-log").lastElementChild?.querySelector("p");
+    if (line) line.textContent = said;
   }
 
   preparedReply(words, lastVoiceAt) {
@@ -204,6 +340,7 @@ class Talk {
   async listen() {
     if (!this.active || this.waiting || this.media.recording || this.media.transcribing) return;
     this.listeningSince = performance.now();
+    this.goesOn = false;
     try {
       await this.media.record(() => this.finishSpeaking(), this.call.handsFree);
     } catch {
@@ -227,40 +364,70 @@ class Talk {
       if (version === this.version && this.active && !this.waiting) this.notice("I could not read that. Say it again, or type it.");
     }
     if (version !== this.version || !this.active) return;
-    if (words) return this.send(words.slice(0, 4000), true, lastVoiceAt);
+    words = this.wholeTurn(words);
+    this.unanswered = "";
+    if (words && !this.goesOn) return this.send(words, true, lastVoiceAt);
+    this.goesOn = false;
+    this.unanswered = words;
     this.call.listenWhenReady();
   }
 
   sendTyped() {
     const box = this.el("talk-text");
-    const words = box.value.trim();
+    const typed = box.value.trim();
     // An empty Send ends a spoken turn, for example when a TV hides the silence.
-    if (!words && this.active && this.media.recording?.started) return this.finishSpeaking();
-    if (!words || this.waiting || !this.active) return;
+    if (!typed && this.active && this.media.recording?.started) return this.finishSpeaking();
+    if (!typed || this.waiting || !this.active) return;
     box.value = "";
+    const words = this.wholeTurn(typed);
+    this.unanswered = "";
     this.send(words);
   }
 
-  interrupt() {
+  // Without sound every part of her line ends at once. You can still read all of it.
+  goOnInWriting() {
     this.media.stopVoice();
     this.endReaction?.();
-    if (!this.waiting) this.call.listenWhenReady();
+    this.endPart?.();
+  }
+
+  interrupt() {
+    // A short reaction can stop alone. Her reply still comes.
+    if (this.waiting && !this.isTalking) {
+      this.media.stopVoice();
+      return this.endReaction?.();
+    }
+    this.cutLine();
+    this.stopTalking();
+    this.call.listenWhenReady();
   }
 
   async send(words, spoken = false, lastVoiceAt) {
     if (this.waiting) return;
+    this.cutLine();
+    this.isTalking = false;
     const version = this.version;
+    const sendId = this.sendId = (this.sendId || 0) + 1;
+    const isOld = () => version !== this.version || sendId !== this.sendId || !this.active;
     this.waiting = true;
     this.quietCount = 0;
     this.media.stopVoice();
     this.media.cancelMic(false, true);
+    this.beforeTurn = {words, rowsOnPage:this.el("talk-log").children.length, lesson:this.lesson, start:this.start,
+      rows:[...this.rows], finished:[...this.finished], outsideLesson:[...this.outsideLesson]};
     this.show("You", words);
     if (!this.lesson) this.outsideLesson.push(words);
-    const reply = this.preparedReply(words, lastVoiceAt) || this.post("dialogue", {...this.request(words), spoken}).catch(() => null);
-    reply.then(turn => { if (turn?.say && version === this.version) this.prepareSpeech(turn.say); });
-    const [turn] = await Promise.all([reply, this.reactWhileWaiting(reply, words)]);
-    const answer = turn || await this.post("dialogue", {...this.request(words), spoken}).catch(() => null);
-    if (version !== this.version || !this.active) return;
+    const reply = this.preparedReply(words, lastVoiceAt) || this.askRobin(words, spoken);
+    this.replyRequest = reply.controller;
+    await this.reactWhileWaiting(reply.first, words);
+    const first = await reply.first;
+    await this.media.openMic?.untilQuiet();
+    if (isOld()) return;
+    const alreadySaying = first && this.el("sound").checked ? this.sayFirst(first) : null;
+    let answer = await reply.turn;
+    if (isOld()) return;
+    answer ||= await this.askRobin(words, spoken).turn;
+    if (isOld()) return;
     this.waiting = false;
     if (!answer) {
       this.el("talk-text").value ||= words;
@@ -269,14 +436,14 @@ class Talk {
       return;
     }
     this.notice("");
-    this.say(answer, words);
+    this.say(answer, words, answer.say.startsWith(first) && alreadySaying);
   }
 
   // A short sound such as "Mm-hm", only when the reply is not ready and the sound is.
   async reactWhileWaiting(reply, words) {
     const slow = Symbol("slow");
     const first = await Promise.race([reply, new Promise(resolve => setTimeout(resolve, Talk.REACTION_AFTER_MS, slow))]);
-    if (first !== slow || !this.active || !this.el("sound").checked) return;
+    if (first !== slow || !this.active || !this.waiting || !this.el("sound").checked) return;
     const lines = Talk.REACTIONS[Talk.reactionKind(words)].filter(line => line !== this.lastReaction && this.reactions.has(line));
     if (!lines.length) return;
     this.lastReaction = lines[Math.floor(Math.random() * lines.length)];
@@ -288,7 +455,7 @@ class Talk {
     });
   }
 
-  say(turn, words) {
+  say(turn, words, alreadySaying) {
     if (turn.forget && this.lesson) this.outsideLesson.push(words);
     if (turn.forget === "all") this.keepNothing = true;
     this.lesson = turn.lesson;
@@ -298,7 +465,7 @@ class Talk {
     this.show("Robin", turn.say, turn);
     this.showLessonPlace();
     this.call.caption(turn.say);
-    this.speak(turn.say);
+    this.speak(turn.say, alreadySaying);
   }
 
   showLessonPlace() {
@@ -350,6 +517,7 @@ class Talk {
     // You started to speak while she was thinking, so she lets you talk.
     if (!turn || version !== this.version || !this.active || this.rows.length !== rowsBefore || !this.nobodySpeaks()) return;
     this.media.cancelMic(false, true);
+    this.beforeTurn = null;
     this.say(turn, "");
   }
 
@@ -368,7 +536,7 @@ class Talk {
     this.active = false;
     this.version++;
     const version = this.version;
-    this.media.stopVoice();
+    this.stopTalking();
     this.media.clearPrepared();
     this.media.cancelMic();
     this.media.closeCamera();

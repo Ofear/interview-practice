@@ -66,7 +66,7 @@ class CallControls {
       else options.cancelMic();
       this.media.notice("Your mic disconnected. You can type or reconnect the mic.");
     });
-    room.addEventListener("interviewer-finished", () => this.listenWhenReady());
+    room.addEventListener("interviewer-finished", () => this.listenAfterLine());
     room.addEventListener("work-open", () => this.listenWhenReady());
     room.addEventListener("work-close", () => this.listenWhenReady());
     this.el("auto-turn")?.addEventListener("change", () => {
@@ -75,6 +75,8 @@ class CallControls {
       this.paintMic();
       this.listenWhenReady();
     });
+    if (options.youSpeak && room.dataset.handsfree === "1" && room.dataset.openMic === "1")
+      media.openMic = new OpenMic(media, () => this.robinHasTheTurn(), speech => options.youSpeak(speech));
     new MutationObserver(() => this.caption()).observe(this.el("live-caption"), {
       subtree: true,
       childList: true,
@@ -100,10 +102,29 @@ class CallControls {
     this.muted = muted;
     if (muted) this.options.cancelMic(keepStream);
     this.media.status(muted ? "Muted" : this.media.speaking ? "Robin is speaking" : "Your turn");
+    this.switchOpenMic();
     this.options.onMute?.(muted);
     this.listenWhenReady();
   }
+  robinHasTheTurn() {
+    return Boolean(this.active && this.handsFree && !this.muted && !this.media.recording && !document.querySelector("dialog[open]"));
+  }
+  // The open microphone runs only in a hands-free call that is not muted.
+  switchOpenMic() {
+    if (this.active && this.handsFree && !this.muted) this.media.openMic?.open();
+    else this.media.openMic?.close();
+  }
+  // You can already speak when Robin ends. First find out if those words go on with your last turn.
+  async listenAfterLine() {
+    const openMic = this.media.openMic;
+    if (openMic?.speech) {
+      openMic.speech.lineEnded = true;
+      await openMic.untilQuiet();
+    }
+    this.listenWhenReady();
+  }
   listenWhenReady() {
+    this.switchOpenMic();
     if (this.active && this.handsFree && !this.muted && !this.media.speaking
         && !document.querySelector("dialog[open]")) this.options.listen();
   }
@@ -119,6 +140,7 @@ class CallControls {
   }
   state(active, lobby = false) {
     this.active = active;
+    this.switchOpenMic();
     this.paintMic();
     this.stopTest();
     this.el("device-check").hidden = !lobby;

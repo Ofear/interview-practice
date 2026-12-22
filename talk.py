@@ -130,7 +130,7 @@ def in_character(line, history, words=""):
     return " ".join(without_extra_taste(kept, words))
 
 
-def ask_model(model, messages, *, spoken, temperature=0.7, max_tokens=110, grammar=None):
+def ask_model(model, messages, *, spoken, temperature=0.7, max_tokens=110, grammar=None, on_text=None):
     seconds = REPLY_SECONDS["spoken" if spoken else "typed"]
     deadline = time.monotonic() + seconds
     request = {"messages": messages, "temperature": temperature, "top_p": 0.9, "max_tokens": max_tokens}
@@ -140,6 +140,12 @@ def ask_model(model, messages, *, spoken, temperature=0.7, max_tokens=110, gramm
         raise TimeoutError("The local model is busy")
     try:
         model.start()
+        if on_text:
+            text = ""
+            for piece in model.stream(request, timeout=max(1, deadline - time.monotonic())):
+                text += piece
+                on_text(text)
+            return text
         answer = model.call("/v1/chat/completions", request, timeout=max(1, deadline - time.monotonic()))
         return answer["choices"][0]["message"]["content"]
     finally:
@@ -217,8 +223,45 @@ def joined_turns(messages):
     return joined
 
 
-def free_line(model, words, history, memory, job, *, earlier=(), notes="", spoken=False):
+def first_sentence(text):
+    """The first whole sentence. The page cuts a reply at the same place (speechParts in talk.js)."""
+    found = re.match(r".{2,140}?[.!?](?=\s)", text)
+    return found.group() if found else ""
+
+
+def early_sentence(text, history, words):
+    """The first sentence, if no later rule can change it. Then Robin can say it while the model writes the rest."""
+    first = first_sentence(text)
+    try:
+        safe = bool(first) and in_character(clean_line(first), history, words) == first
+    except ValueError:
+        return ""
+    return first if safe and not HER_TASTE.search(first) else ""
+
+
+def tell_first_sentence(on_first, history, words):
+    """Watches the text of the model and gives its first sentence once."""
+    told = []
+
+    def watch(text):
+        if not told and first_sentence(text):
+            told.append(early_sentence(text, history, words))
+            if told[0]:
+                on_first(told[0])
+    return watch, told
+
+
+def free_line(model, words, history, memory, job, *, earlier=(), notes="", spoken=False, on_first=None):
     messages = talk_messages(words, history, memory, job, earlier=earlier, notes=notes)
+    if on_first:
+        watch, told = tell_first_sentence(on_first, history, words)
+        try:
+            return in_character(clean_line(ask_model(model, messages, spoken=spoken, on_text=watch)), history, words)
+        except MODEL_ERRORS as error:
+            if told and told[0]:
+                return told[0]
+            if not isinstance(error, ValueError):
+                raise
     for temperature in (0.7, 1.0):
         text = ask_model(model, messages, spoken=spoken, temperature=temperature)
         try:
@@ -419,8 +462,8 @@ LOST = ("Sorry, I lost my thought for a second. Can you say that again?",
         "Hmm, my mind went blank there. Tell me once more?")
 
 
-def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None, lesson=None, spoken=False):
-    """Robin's reply to one turn. `lesson` is the open lesson step, or None.
+def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None, lesson=None, spoken=False, on_first=None):
+    """Robin's reply to one turn. `lesson` is the open lesson step, or None. `on_first` gets the first sentence early.
 
     The order matters: safety and honesty, then the open lesson, then other fixed lines, then free talk with the local AI."""
     words, history = words.strip(), list(history)
@@ -440,7 +483,7 @@ def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None,
     wants_lesson = asks_for_a_lesson(words) and not notes
     try:
         say = free_line(model, words + TEACH_NOW if wants_lesson else words, history, memory, job,
-                        earlier=earlier, notes=notes, spoken=spoken)
+                        earlier=earlier, notes=notes, spoken=spoken, on_first=None if wants_lesson else on_first)
     except MODEL_ERRORS:
         return reply(pick(LOST, history), FIXED)
     if wants_lesson:

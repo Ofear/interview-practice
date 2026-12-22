@@ -138,6 +138,27 @@ class LocalCoach:
         finally:
             conn.close()
 
+    def stream(self, data, timeout=45):
+        """The same answer as call(), as pieces of text while the model writes."""
+        if not self.folder:
+            raise OSError("Local coach is not running.")
+        conn = self.connection = LocalConnection(Path(self.folder.name) / "coach.sock", timeout)
+        try:
+            conn.request("POST", "/v1/chat/completions", json.dumps({**data, "stream": True}).encode(),
+                         {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise OSError("Local coach is not ready.")
+            for line in response:
+                if line.startswith(b"data: {"):
+                    choices = json.loads(line[6:]).get("choices")
+                    yield (choices[0]["delta"].get("content") or "") if choices else ""
+                elif line.startswith(b"data: [DONE]"):
+                    return
+            raise OSError("The answer stopped in the middle.")
+        finally:
+            conn.close()
+
     def start(self):
         if self.process and self.process.poll() is None:
             return

@@ -49,6 +49,9 @@ class RoomMedia {
     this.cameraId = 0;
     this.moduleFailures = 0;
     this.renderPace = 0;
+    // Seconds of silence before a turn ends. With the open microphone a page can wait less, because you can still go on.
+    this.pauses = {sure:1.85, unsure:2.36};
+    this.quickPauses = this.pauses;
     this.face = new RobinPortrait(room);
     this.video = room.querySelector(".speaking-robin");
   }
@@ -76,7 +79,7 @@ class RoomMedia {
   }
 
   prepare(payload, slot = "prepared", accept = "application/vnd.robin.turn") {
-    if (this.room.dataset.fastTurns !== "1" || !this.canShowVideo() || !document.getElementById("sound")?.checked) return;
+    if (this.room.dataset.fastTurns !== "1" || (accept !== "audio/wav" && !this.canShowVideo()) || !document.getElementById("sound")?.checked) return;
     if (this[slot]?.key === JSON.stringify(payload)) return;
     this[slot]?.controller.abort();
     this[slot] = this.makeTurn(payload, accept);
@@ -99,6 +102,33 @@ class RoomMedia {
         })]);
       } finally { clearTimeout(timer); }
     }
+  }
+
+  // Robin gets quieter when you start to speak.
+  setVolume(volume) {
+    this.volume?.gain.setTargetAtTime(volume, this.audio.currentTime, .04);
+    if (this.video) this.video.volume = volume;
+  }
+
+  // The sound that Robin made between these two moments, from the voice files of her last two parts.
+  robinSound(fromSecondsAgo, toSecondsAgo) {
+    const rate = this.audio.sampleRate, now = this.audio.currentTime;
+    const sound = new Float32Array(Math.round((fromSecondsAgo - toSecondsAgo) * rate));
+    for (const {samples, startedAt} of this.played || []) {
+      const offset = Math.round((now - fromSecondsAgo - startedAt) * rate);
+      for (let i = Math.max(0, -offset); i < sound.length && i + offset < samples.length; i++) sound[i] = samples[i + offset];
+    }
+    return sound;
+  }
+
+  // A reaction such as "Mm-hm" can come right before the line.
+  lastLines() { return [this.lineBefore, this.line].filter(Boolean).join(" "); }
+
+  // The part of the line that Robin already said.
+  wordsSaid() {
+    const share = this.playing ? this.lineClock() / this.playing.buffer.duration : this.videoUrl ? this.video.currentTime / this.video.duration : 0;
+    const words = (this.line || "").split(" ");
+    return words.slice(0, Math.round(words.length * Math.min(1, share || 0))).join(" ");
   }
 
   stopVoice() {
@@ -149,6 +179,8 @@ class RoomMedia {
     video.onplaying = () => {
       if (id !== this.voiceId) return;
       video.hidden = false;
+      this.noteVoiceStart();
+      this.keepVideoSound(clip, id);
       this.status("Robin is speaking");
       this.room.dispatchEvent(new Event("interviewer-video-ready"));
       clearTimeout(this.speechDeadline);
@@ -161,6 +193,22 @@ class RoomMedia {
         finish();
       };
     }
+  }
+
+  noteVoiceStart() {
+    this.lineStartedAt = performance.now();
+    this.robinHeardAt ||= this.lineStartedAt;
+  }
+
+  // The open microphone compares its sound with Robin's voice, also when that voice is inside a video.
+  async keepVideoSound(clip, id) {
+    if (!this.openMic) return;
+    const sound = await clip.arrayBuffer().then(data => this.audio.decodeAudioData(data)).catch(() => null);
+    if (sound && id === this.voiceId) this.keepSound(sound, this.audio.currentTime - this.video.currentTime);
+  }
+
+  keepSound(buffer, startedAt) {
+    this.played = [...(this.played || []), {samples:buffer.getChannelData(0), startedAt}].slice(-2);
   }
 
   voiceClock(startedAt, firstWord = false) {
@@ -238,6 +286,9 @@ class RoomMedia {
       return;
     }
     this.speaking = true;
+    this.lineBefore = this.line;
+    this.line = text;
+    if (this.video) this.video.volume = 1;
     document.getElementById("stop-voice").hidden = false;
     try {
       await this.unlock();
@@ -292,13 +343,15 @@ class RoomMedia {
       const firstWordLips = this.video?.dataset.firstWordLips === "1" && this.room.dataset.fastTurns === "1";
       if (firstWordLips) meter.fftSize = 512;
       player.buffer = buffer;
-      player.connect(meter).connect(this.audio.destination);
+      this.volume = this.audio.createGain();
+      player.connect(meter).connect(this.volume).connect(this.audio.destination);
       this.playing = player;
       this.speechMeter = meter;
       const samples = new Uint8Array(firstWordLips ? meter.fftSize : 256);
       const bands = new Uint8Array(meter.frequencyBinCount);
       const startedAt = this.audio.currentTime;
-      const voiceClock = this.voiceClock(startedAt);
+      this.keepSound(buffer, startedAt);
+      const voiceClock = this.lineClock = this.voiceClock(startedAt);
       const faceClock = firstWordLips ? this.voiceClock(startedAt, true) : voiceClock;
       const pcm = this.face.natural ? buffer.getChannelData(0) : null;
       let cue = 0;
@@ -349,6 +402,7 @@ class RoomMedia {
         this.speechDeadline = setTimeout(finish, remaining);
       };
       player.start();
+      this.noteVoiceStart();
       turn.videoReady?.then(clip => {
         // A very short line always looks slow, because the start cost is the same for every line.
         if (clip && !prepared && buffer.duration >= 3) this.renderPace = (performance.now() - asked) / 1000 / buffer.duration;
@@ -376,6 +430,7 @@ class RoomMedia {
 
   cancelMic(finishing = false, keepStream = false) {
     this.micId++;
+    this.openMic?.endHandOver();
     clearTimeout(this.micTimer);
     if (!finishing && this.transcribing) {
       this.transcribing.cancelled = true;
@@ -394,7 +449,7 @@ class RoomMedia {
     caption.hidden = true;
     caption.textContent = "";
     if (this.turnStream && (keepStream || (finishing && rec?.continuous))) {
-      this.turnStream.getAudioTracks().forEach(track => { track.enabled = false; });
+      this.turnStream.getAudioTracks().forEach(track => { track.enabled = Boolean(this.openMic?.on); });
     } else {
       this.turnStream?.getTracks().forEach(track => track.stop());
       this.turnStream = null;
@@ -498,21 +553,33 @@ class RoomMedia {
     return values.length ? this.sorted(values)[Math.floor(values.length / 2)] : 0;
   }
 
+  async handsFreeStream() {
+    if (this.turnStream?.getAudioTracks().some(track => track.readyState === "live")) return this.turnStream;
+    // Echo filtering takes Robin's voice out, so you can speak at the same time.
+    const audio = this.room.dataset.fastTurns === "1"
+      ? {channelCount:1, sampleRate:48000, echoCancellation:Boolean(this.openMic), noiseSuppression:false, autoGainControl:false}
+      : {echoCancellation:true, noiseSuppression:true};
+    if (!this.openMic) return navigator.mediaDevices.getUserMedia({audio, video:false});
+    this.streamRequest ??= navigator.mediaDevices.getUserMedia({audio, video:false}).finally(() => { this.streamRequest = null; });
+    const stream = await this.streamRequest;
+    if (!this.openMic.on) {
+      stream.getTracks().forEach(track => track.stop());
+      throw new Error("The call ended before the microphone was ready");
+    }
+    this.turnStream = stream;
+    return stream;
+  }
+
   async record(autoStop, continuous = false, useJobWords = true) {
     this.stopVoice();
     this.cancelMic(false, continuous);
     const id = this.micId;
     await this.unlock();
     if (id !== this.micId) return false;
-    const liveTrack = this.turnStream?.getAudioTracks().find(track => track.readyState === "live");
-    // Hands-free turns start after Robin stops. Echo filtering can cut a short answer in half.
-    const audio = continuous && this.room.dataset.fastTurns === "1"
-      ? {channelCount:1, sampleRate:48000, echoCancellation:false, noiseSuppression:false, autoGainControl:false}
-      : {echoCancellation:true, noiseSuppression:true};
-    const stream = continuous && liveTrack ? this.turnStream :
-      await navigator.mediaDevices.getUserMedia({audio, video:false});
+    const stream = continuous ? await this.handsFreeStream() :
+      await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true}, video:false});
     if (id !== this.micId) {
-      stream.getTracks().forEach(track => track.stop());
+      if (!this.openMic?.on) stream.getTracks().forEach(track => track.stop());
       return false;
     }
     if (continuous) this.turnStream = stream;
@@ -530,7 +597,9 @@ class RoomMedia {
     const words = RoomMedia.ownWordsFirst(useJobWords ? box?.value || "" : "", box?.defaultValue || "",
       box?.dataset.ownWords || "").slice(0, 16);
     rec.wordHeaders = {"X-Job-Words": encodeURIComponent(JSON.stringify(words))};
+    this.lastWordHeaders = {...rec.wordHeaders};
     if (!useJobWords) rec.wordHeaders["X-Interview-Phase"] = "welcome";
+    rec.early = continuous ? this.openMic?.handOver() : null;
     this.recording = rec;
     try {
       // A slow speaker clock can repeat or drop microphone samples. Give capture its own clock.
@@ -566,6 +635,7 @@ class RoomMedia {
             rec.checkEnd = null;
             return;
           }
+          if (rec.early) this.startWithEarlyWords(rec);
           if (rec.count < this.audio.sampleRate * 90) {
             rec.chunks.push(data);
             rec.count += data.length;
@@ -604,10 +674,10 @@ class RoomMedia {
                 rec.lastSound = Math.max(0,(rec.lastSound || 0)-removed);
               }
               const quick = continuous && this.room.dataset.fastTurns === "1" && !document.getElementById("long-pauses")?.checked;
-              const quietSeconds = quick ? 1.5 : continuous ? 3 : 1.8;
+              const quietSeconds = quick ? (this.room.dataset.turnEnd ? .4 : 1.5) : continuous ? 3 : 1.8;
               const quietFor = rec.count - rec.lastSound;
               if (continuous && this.room.dataset.fastTurns === "1" && rec.started && !rec.preview &&
-                  quietFor > rate * .42 && this.room.dataset.dialogue)
+                  quietFor > rate * .2 && this.room.dataset.dialogue)
                 this.prepareAnswer(rec);
               if (rec.started && rec.checkEnd == null && quietFor > rate * quietSeconds &&
                   this.turnIsOver(rec, quietFor / rate, quietSeconds)) {
@@ -636,6 +706,27 @@ class RoomMedia {
       if (this.recording === rec) this.cancelMic();
       throw error;
     }
+  }
+
+  // You spoke before Robin was quiet. Those words are the start of this turn.
+  startWithEarlyWords(rec) {
+    const early = rec.early;
+    rec.early = null;
+    rec.robinLines = early.mayBeEcho ? early.robinLines : "";
+    this.openMic.endHandOver();
+    // A sound without words can be a fan. Then the turn starts later, with your voice.
+    rec.started = Boolean(early.wanted);
+    rec.before = early.roomPowers;
+    rec.lastSound = 0;
+    const rate = this.audio.sampleRate, windowSize = Math.round(rate * .01);
+    for (const chunk of early.chunks) {
+      const voicedUntil = this.lastSpokenSample(rec, chunk, windowSize, this.speechPowerLimit(rec, chunk, rate));
+      if (voicedUntil) rec.lastSound = rec.count + voicedUntil;
+      rec.chunks.push(chunk);
+      rec.count += chunk.length;
+      this.keepRecent(rec, chunk);
+    }
+    rec.lastVoiceAt = performance.now() - 1000 * (rec.count - rec.lastSound) / rate;
   }
 
   keepRecent(rec, data) {
@@ -704,7 +795,8 @@ class RoomMedia {
         .catch(() => {});
     }
     const confident = rec.turnCheck.chance >= .85;
-    const hold = quick ? (confident ? 1.85 : 2.36) : (confident ? 3 : 5);
+    const pauses = this.openMic?.stream ? this.quickPauses : this.pauses;
+    const hold = quick ? (confident ? pauses.sure : pauses.unsure) : (confident ? 3 : 5);
     return quietSeconds >= hold;
   }
 
@@ -856,7 +948,7 @@ class RoomMedia {
         const ready = await rec.preview.text;
         if (ready && !rec.cancelled && !rec.segmentError) {
           Promise.resolve(rec.pending).then(() => this.discardLive(rec));
-          return ready;
+          return this.withoutRobin(rec, ready);
         }
       }
       // Quiet speech and the final worklet buffer still belong to the answer.
@@ -871,10 +963,18 @@ class RoomMedia {
       const words = await Promise.all([...rec.segments, tail]);
       if (rec.cancelled) return "";
       if (rec.segmentError) throw new Error("Could not read the full answer");
-      return words.filter(Boolean).join(" ");
+      return this.withoutRobin(rec, words.filter(Boolean).join(" "));
     } finally {
       if (this.transcribing === rec) {this.transcribing = null;this.status(rec.continuous ? "Your turn" : "Check your words");}
     }
+  }
+
+  // The first sentences can be Robin's own voice from the speaker.
+  withoutRobin(rec, words) {
+    if (!rec.robinLines) return words;
+    const sentences = words.split(/(?<=[.?!])\s+/);
+    while (sentences.length && OpenMic.isEcho(sentences[0], rec.robinLines)) sentences.shift();
+    return sentences.join(" ");
   }
 
   putSpokenAnswer(field, words) {

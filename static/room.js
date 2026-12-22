@@ -9,7 +9,7 @@
   const notice = text => { el("notice").textContent = text; };
   const media = new RoomMedia(room, notice);
   const call = new CallControls(room, media, {mic: () => mic(), cancelMic: cancelInput,
-    listen: listenIfReady, onMute: muted => { controls(); notice(muted ? "Your mic is muted. You can type." : ""); }, end: () => report(), pause: el("pause") ? pauseRoom : undefined});
+    listen: listenIfReady, youSpeak: speech => youSpeak(speech), onMute: muted => { controls(); notice(muted ? "Your mic is muted. You can type." : ""); }, end: () => report(), pause: el("pause") ? pauseRoom : undefined});
   let work = null, companyNotes = "", ownsSave = false;
   const replyEditors = new WeakMap();
   const pad = new WorkPanel(text => {
@@ -138,6 +138,9 @@
     });
 
   let finishingVoice = false;
+  // goesOn: you started to speak again while Robin read your words. unanswered: Robin did not answer the words in the box yet.
+  // beforeReply: the state from before Robin's last reply, so she can take it back.
+  let goesOn = false, unanswered = false, beforeReply = null;
   let finishTimer;
   function finishTimedPractice() {
     // Stop the microphone at the deadline. Finish reading the sound already captured.
@@ -208,8 +211,8 @@
     mainQuestion();
   }
 
-  function reopenWithDraft(words, spoken) {
-    reopenedDraft = {words, spoken};
+  function reopenWithDraft(words, spoken, quiet = false) {
+    reopenedDraft = {words, spoken, quiet};
     try { openTurn(); } finally { reopenedDraft = null; }
   }
 
@@ -281,6 +284,34 @@
     if (!paused && !waiting && micState === "off" && ["hello","main","follow","retry","transfer"].includes(phase))
       mic();
   }
+  // You speak while Robin thinks or speaks. If she did not answer yet, your new words belong to the same answer.
+  // Gives false when she must go on, for example while she thinks about a turn that she cannot take back.
+  function youSpeak(speech) {
+    if (paused || finishingVoice || !["hello","main","follow","retry","transfer"].includes(phase)) return false;
+    if (micState === "reading") {
+      goesOn = true;
+      return true;
+    }
+    if (waiting) {
+      if (!room.dataset.dialogue) return false;
+      generation++;
+      waiting = false;
+      unanswered = true;
+    } else if (beforeReply && beforeReply.work === work && OpenMic.isTurnGoingOn(speech, media.robinHeardAt)) takeReplyBack();
+    stopPrompt();
+    return true;
+  }
+
+  function takeReplyBack() {
+    const old = beforeReply;
+    ({phase, index, exchanges, answerParts, phaseStarts} = old);
+    entries.splice(0, entries.length, ...old.entries);
+    // The report and the saved practice show these words, also if you never finish the answer.
+    pendingWords = old.words;
+    reopenWithDraft(old.words, true, true);
+    unanswered = true;
+  }
+
   const heard = el("last-spoken");
   const showWords = el("show-words");
   function expandWords(open) {
@@ -316,7 +347,7 @@
     el("room-answer").hidden = el("answer-label").hidden = talking;
     el("word-buttons").hidden = el("send").hidden = talking;
     el("mic").hidden = call.handsFree;
-    if (talking) el("word-help").textContent = "Speak after Robin. A quiet pause sends your answer.";
+    if (talking) el("word-help").textContent = (media.openMic ? "Speak at any time." : "Speak after Robin.") + " A quiet pause sends your answer.";
     else if (call.handsFree) el("word-help").textContent = "Your mic is muted. Type your answer or select Unmute.";
     if (el("skip")) el("skip").disabled = waiting || (!talking && micState !== "off");
     el("send").disabled = waiting || micState !== "off";
@@ -373,7 +404,7 @@
     media.stopVoice();
     media.cancelMic(false, call.handsFree && !call.muted && !["setup","report"].includes(next));
     micState = "off";
-    waiting = false;
+    waiting = goesOn = unanswered = false;
     phase = next;
     controls();
     notice(saveMessage);
@@ -424,7 +455,7 @@
     el("send").textContent = phase === "hello" ? "Start questions" : "Use these words";
     el("end").textContent = phase === "retry" ? "Back to report" : "Finish early";
     if (el("work-panel").hidden) el("prompt").focus({preventScroll:true});
-    sayPrompt();
+    if (!reopenedDraft?.quiet) sayPrompt();
     if (call.handsFree && room.dataset.dialogue && ["main","follow"].includes(next)) preloadWords("");
     if (!["retry","transfer"].includes(phase)) session.save();
   }
@@ -550,6 +581,7 @@
     media.clearPrepared();
     session.stop();
     if (phasesOn && phaseStarts.length) phaseStarts[questions.length] ??= session.time();
+    beforeReply = null;
     changePhase("report");
     recoverComparisons();
     renderReport();
@@ -882,6 +914,7 @@
   let previewTurn;
   room.addEventListener("voice-preview", ({detail:{preview, text}}) => {
     if (!["hello","main","follow"].includes(phase) || paused || waiting || !call.handsFree || text.length > 4000) return;
+    text = [el("room-answer").value.trim(), text].filter(Boolean).join(" ");
     const request = dialogueRequest(text, preview.at);
     request.spoken = true;
     request.preview = true;
@@ -940,8 +973,12 @@
       }
       return;
     }
+    await media.openMic?.untilQuiet();
     if (version !== generation) return;
     pendingWords = "";
+    beforeReply = {phase, index, work, words:answer, exchanges:[...exchanges], answerParts:[...answerParts],
+      phaseStarts:[...phaseStarts], entries:entries.map(entry => ({...entry, extra:entry.extra && {...entry.extra}}))};
+    media.robinHeardAt = 0;
     if (phase === "hello") {
       if (turn.move === "advance") return askNextOrFinish("");
       exchanges.push({index, phase, kind:"explain", prompt:askedPrompt, you:answer, robin:turn.say, origin:turn.origin});
@@ -1159,7 +1196,7 @@
         if (heard?.trim()) spokenDraft = true;
         if (finishingVoice) {
           const limit = el("room-answer").maxLength;
-          pendingWords = heard?.trim() || "";
+          pendingWords = [unanswered ? el("room-answer").value.trim() : "", heard?.trim()].filter(Boolean).join(" ");
           while (pendingWords.length > limit) {
             const space = pendingWords.lastIndexOf(" ", limit);
             const end = space > 0 ? space : limit;
@@ -1175,8 +1212,11 @@
             notice(lengthNotice);
             return;
           }
-          sendAnswer = Boolean(heard?.trim());
+          unanswered ||= Boolean(heard?.trim());
+          sendAnswer = unanswered && !goesOn;
           continueListening = !sendAnswer;
+          if (sendAnswer) unanswered = false;
+          goesOn = false;
         }
         notice(lengthNotice || (heard ? "Check the words. You can also record more before you send." : "No words came through. Try again or type."));
       } catch {
@@ -1205,9 +1245,12 @@
       return;
     }
     micState = "starting";
+    goesOn = false;
     const attempt = ++micAttempt;
     controls();
     notice("Allow microphone access in your browser, or cancel to type.");
+    // The last answer ends the interview, so Robin cannot take her reply back there.
+    media.quickPauses = index + 1 < questions.length ? {sure:1.2, unsure:2.36} : media.pauses;
     try {
       const started = await media.record(() => { if (id === generation && attempt === micAttempt && micState === "on") mic(); },
         call.handsFree, phase !== "hello" || room.dataset.fastTurns !== "1");
@@ -1353,6 +1396,7 @@
     if (waiting || micState !== "off") return;
     answerParts = [];
     pendingWords = "";
+    beforeReply = null;
     if (phase === "main") entries.push({question: questions[index], skipped: true});
     if (!["main", "follow"].includes(phase)) return;
     index++;
@@ -1406,7 +1450,7 @@
     });
   }
   el("replay").addEventListener("click", () => {
-    if (call.handsFree) cancelInput();
+    if (call.handsFree) cancelInput(true);
     sayPrompt();
   });
   function stopPrompt() {

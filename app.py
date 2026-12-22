@@ -33,6 +33,7 @@ def create_app(database=None, web_enabled=None):
                       MAX_CONTENT_LENGTH=48_000, SESSION_COOKIE_SAMESITE="Strict",
                       WORK_SAMPLES=os.getenv("INTERVIEW_WORK_SAMPLES", "1") != "0",
                       HANDS_FREE=os.getenv("INTERVIEW_HANDS_FREE", "1") != "0",
+                      OPEN_MIC=os.getenv("INTERVIEW_OPEN_MIC", "1") != "0",
                       HUMAN_AVATAR=os.getenv("INTERVIEW_HUMAN_AVATAR", "1") != "0",
                       TECHNICAL_ROUNDS=os.getenv("INTERVIEW_TECHNICAL_ROUNDS", "1") != "0",
                       FULL_PHASES=os.getenv("INTERVIEW_FULL_PHASES", "1") != "0",
@@ -351,7 +352,7 @@ if __name__ == "__main__":
     print(f"Interview practice is ready at http://127.0.0.1:{port}", flush=True)
     app = create_app()
     try:
-        serve(app, host="127.0.0.1", port=port, threads=6, max_request_body_size=PCM_LIMIT,
+        serve(app, host="127.0.0.1", port=port, threads=12, max_request_body_size=PCM_LIMIT,
               inbuf_overflow=PCM_LIMIT + 1)
     except OSError as error:
         if error.errno != errno.EADDRINUSE:

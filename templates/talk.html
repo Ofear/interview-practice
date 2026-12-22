@@ -3,11 +3,12 @@
 <script defer src="{{ url_for('static', filename='robin.js') }}"></script>
 <script defer src="{{ url_for('static', filename='interview-turn.js') }}"></script>
 <script defer src="{{ url_for('static', filename='room-media.js') }}"></script>
+<script defer src="{{ url_for('static', filename='open-mic.js') }}"></script>
 <script defer src="{{ url_for('static', filename='call.js') }}"></script>
 <script defer src="{{ url_for('static', filename='talk.js') }}"></script>
 <a class="back" href="{{ url_for('job', job_id=job.id) if job else url_for('home') }}">← {{ "Job overview" if job else "All jobs" }}</a>
 {% if job %}<p class="company">{{ job.company }} · {{ job.role }}</p>{% endif %}<h1>Talk to Robin</h1>
-<div id="room" class="call-room" data-fast-turns="{{ 1 if config.FAST_TURNS else 0 }}" data-handsfree="{{ 1 if config.HANDS_FREE else 0 }}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}"
+<div id="room" class="call-room" data-open-mic="{{ 1 if config.OPEN_MIC else 0 }}" data-fast-turns="{{ 1 if config.FAST_TURNS else 0 }}" data-handsfree="{{ 1 if config.HANDS_FREE else 0 }}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}"
      data-token="{{ session.token }}" data-job="{{ job.id if job else '' }}" data-dialogue="{{ url_for('talk.answer') }}" data-talk-warm="{{ url_for('talk.warm') }}"
      data-opening="{{ url_for('talk.opening') }}" data-asked="{{ url_for('talk.asked') }}" data-quiet="{{ url_for('talk.quiet') }}" data-remember="{{ url_for('talk.keep') }}" data-forget="{{ url_for('talk.forget') }}"
      data-warm="{{ url_for('room.warm') }}" data-speak="{{ url_for('room.speak') }}" data-hear="{{ url_for('room.hear', job_id=job.id if job else none) }}"

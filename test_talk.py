@@ -97,6 +97,50 @@ class FreeTalkTests(unittest.TestCase):
         self.assertEqual(roles, ["system", "user", "assistant", "user", "assistant", "user"])
 
 
+class StreamModel(FakeModel):
+    """Writes its line in small pieces, like the local model."""
+    def stream(self, request, timeout):
+        self.requests.append(request)
+        line = self.lines.pop(0)
+        for start in range(0, len(line), 4):
+            if line[start:start + 1] == "#":
+                raise OSError("stopped")
+            yield line[start:start + 4]
+
+
+class FirstSentenceTests(unittest.TestCase):
+    def early(self, line, words="Tell me about the sea.", **options):
+        first = []
+        turn_ = turn(StreamModel(line, "A second try works."), words, on_first=first.append, **options)
+        return first, turn_["say"]
+
+    def test_the_first_sentence_comes_before_the_whole_reply(self):
+        self.assertEqual(self.early("The sea is loud. I like that a lot."), (["The sea is loud."], "The sea is loud. I like that a lot."))
+
+    def test_the_whole_reply_always_starts_with_the_early_sentence(self):
+        for line in ("I went to the beach yesterday. The sea is loud.", "Old jazz is great. The sea is loud.", "The sea is loud. I ate fish there."):
+            first, say = self.early(line)
+            self.assertTrue(not first or say.startswith(first[0]), line)
+            self.assertNotIn("yesterday", say)
+            self.assertNotIn("I ate", say)
+
+    def test_a_sentence_from_earlier_in_the_call_is_not_said_early(self):
+        history = [{"you": "Hi", "robin": "The sea is loud and wide."}]
+        first, say = self.early("The sea is loud and wide. It never sleeps.", history=history)
+        self.assertEqual((first, say), ([], "It never sleeps."))
+
+    def test_a_stopped_reply_keeps_what_robin_already_says(self):
+        self.assertEqual(self.early("The sea is loud. I l#")[1], "The sea is loud.")
+
+    def test_a_stopped_reply_does_not_ask_the_model_again(self):
+        model = StreamModel("The #", "A second try.")
+        self.assertIn(turn(model, "Tell me about the sea.", on_first=lambda _: None)["say"], talk.LOST)
+        self.assertEqual(len(model.requests), 1)
+
+    def test_an_unusable_reply_gets_a_second_try(self):
+        self.assertEqual(self.early("no whole sentence here")[1], "A second try works.")
+
+
 class LessonTests(unittest.TestCase):
     def test_every_lesson_is_complete(self):
         self.assertEqual(len({lesson["id"] for lesson in LESSONS}), len(LESSONS))
@@ -307,6 +351,22 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post("/talk/forget", id=2 ** 70).status_code, 400)
         self.assertEqual(self.post("/talk/asked", id=-1).status_code, 400)
         self.assertEqual(self.post("/talk/remember", said=["I am \ud800 broken here now."]).status_code, 400)
+
+    def test_the_open_microphone_can_be_switched_off(self):
+        self.assertIn(b'data-open-mic="1"', self.client.get("/talk").data)
+        self.assertIn(b"open-mic.js", self.client.get("/talk").data)
+        self.app.config["OPEN_MIC"] = False
+        self.assertIn(b'data-open-mic="0"', self.client.get("/talk").data)
+
+    def test_the_page_can_get_the_first_sentence_early(self):
+        def fake_turn(*_args, on_first, **_options):
+            on_first("Good one.")
+            return {"say": "Good one. Really.", "lesson": None}
+        with patch("talk_room.talk_turn", side_effect=fake_turn):
+            lines = [json.loads(line) for line in self.post("/talk/reply", text="hi", early=True).data.splitlines()]
+        self.assertEqual(lines, [{"first": "Good one."}, {"turn": {"say": "Good one. Really.", "lesson": None}}])
+        with patch("talk_room.talk_turn", side_effect=RuntimeError("broken")):
+            self.assertEqual(json.loads(self.post("/talk/reply", text="hi", early=True).data), {"turn": None})
 
     def test_a_new_turn_stops_the_reply_that_is_being_prepared(self):
         from talk_room import TalkCoach

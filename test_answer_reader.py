@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import time
+import threading
 import unittest
 import wave
 from difflib import SequenceMatcher
@@ -90,6 +91,25 @@ class FakeChecker(NameCheck):
 
 def at(text, name, heard=("jets",)):
     return {place: heard for place, word in enumerate(text.split()) if word_key(word) == word_key(name)}
+
+
+class OnlyNoiseTests(unittest.TestCase):
+    def test_room_noise_without_words_does_not_wait_for_the_name_check(self):
+        reader, asked = AnswerReader(), threading.Event()
+
+        class SlowChecker:
+            def check(self, _piece, _names):
+                asked.wait(5)
+                return "", {}
+
+            def normally_small(self, _word):
+                return True
+        reader.checker = SlowChecker()
+        with patch.object(reader, "plain_text", return_value=""):
+            start = time.monotonic()
+            self.assertEqual(reader.read_with_names([np.ones(1600, dtype=np.float32)], ["Jest"]), [""])
+        self.assertLess(time.monotonic() - start, .5)
+        asked.set()
 
 
 class NameCheckTests(unittest.TestCase):

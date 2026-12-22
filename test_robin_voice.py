@@ -63,6 +63,22 @@ class KokoroSoundsTests(unittest.TestCase):
         self.assertEqual(kokoro_tokens("bɛɾ"), [("b", ("b",)), ("ɛ", ("ɛ",)), ("T", ("ɾ",))])
         self.assertEqual(kokoro_tokens("miːʲ"), [("m", ("m",)), ("i", ("i",))])
 
+    def test_long_silence_is_cut_and_the_mouth_times_stay_right(self):
+        rate = kokoro_voice.RATE
+        voice = np.full(rate, .1, dtype=np.float32)
+        audio = np.concatenate([np.zeros(round(rate * .3)), voice, np.zeros(round(rate * .5))]).astype(np.float32)
+        parts = [round(rate * .25), round(rate * .1), round(rate * 1.1), round(rate * .15), round(rate * .2)]
+        timings = [kokoro_voice.PhonemeAlignment(name, (), samples) for name, samples in zip("^ha.$", parts)]
+        cut, times = kokoro_voice.without_long_silence(audio, timings)
+        self.assertEqual(len(cut), sum(item.num_samples for item in times))
+        self.assertAlmostEqual(len(cut) / rate, .04 + 1 + .18, places=2)
+        self.assertEqual("".join(item.phoneme for item in times), "^ha.$")
+        self.assertTrue(np.array_equal(cut[np.abs(cut) > 0], voice))
+        lost = audio.size - cut.size
+        self.assertEqual(sum(parts) - sum(item.num_samples for item in times), lost)
+        silence = np.zeros(rate, dtype=np.float32)
+        self.assertIs(kokoro_voice.without_long_silence(silence, timings)[0], silence)
+
     def test_a_two_vowel_sound_moves_the_mouth_twice(self):
         voice = kokoro_voice.KokoroVoice.__new__(kokoro_voice.KokoroVoice)
         voice.vocab = {"h": 1, "I": 2}
@@ -220,6 +236,7 @@ class RealKokoroTests(unittest.TestCase):
             wav = Speech().speak(LINE)
         with wave.open(io.BytesIO(wav)) as sound:
             audio = np.frombuffer(sound.readframes(sound.getnframes()), dtype="<i2").astype(np.float32)
+        audio = np.pad(audio, kokoro_voice.RATE // 4)  # a recording has quiet around the words
         at_16k = np.interp(np.arange(0, len(audio), 1.5), np.arange(len(audio)), audio).astype("<i2")
         self.assertEqual(reader.read(at_16k.tobytes()).lower().strip(".").replace(",", ""), LINE.lower().strip("."))
 

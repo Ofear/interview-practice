@@ -13,6 +13,9 @@ RATE = 24000
 SAMPLES_PER_STEP = 600  # Kokoro makes 25 ms of sound for each duration step.
 STEP_OUTPUT = "/encoder/Clip_output_0"
 MOST_TOKENS = 510
+# Kokoro adds about 0.3 s of silence before a sentence and 0.5 s after it. People pause less when they speak.
+SILENCE_BEFORE, SILENCE_AFTER = round(RATE * .04), round(RATE * .18)
+QUIET_LEVEL = .004
 # Kokoro learned its sounds from the misaki symbols. These rules follow misaki's espeak fallback
 # (github.com/hexgrad/misaki, misaki/espeak.py, American English). Each row: espeak sounds -> misaki symbol,
 # then the mouth shapes for the mouth cues (a sound like "aɪ" moves the mouth twice).
@@ -87,7 +90,29 @@ class KokoroVoice:
             for index, shape in enumerate(shapes):
                 part = samples // len(shapes) + (samples % len(shapes) if index == 0 else 0)
                 timings.append(PhonemeAlignment(shape, (), part))
-        return audio.ravel(), timings
+        return without_long_silence(audio.ravel(), timings)
+
+
+def without_long_silence(audio, timings):
+    """Cut the silence at both ends, and take the same time away from the mouth shapes there."""
+    loud = np.flatnonzero(np.abs(audio) > QUIET_LEVEL)
+    if not loud.size:
+        return audio, timings
+    start = max(0, int(loud[0]) - SILENCE_BEFORE)
+    end = max(0, len(audio) - int(loud[-1]) - SILENCE_AFTER)
+    timings = shorter(timings, start)
+    timings = shorter(timings[::-1], end)[::-1]
+    return audio[start:len(audio) - end], timings
+
+
+def shorter(timings, samples):
+    """Take this many samples away from the first mouth shapes."""
+    result = []
+    for timing in timings:
+        cut = min(samples, timing.num_samples)
+        samples -= cut
+        result.append(PhonemeAlignment(timing.phoneme, (), timing.num_samples - cut))
+    return result
 
 
 def parts(tokens):

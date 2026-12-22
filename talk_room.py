@@ -1,10 +1,14 @@
 """Routes for "Talk to Robin": free talk and short lessons, with what she remembers from earlier calls."""
+import json
+import logging
 import os
+import queue
 import re
 import socket
+import threading
 from datetime import date, datetime
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request
 
 from job_words import terms_for
 from lessons import LESSONS, lesson_by_id
@@ -30,6 +34,25 @@ class TalkCoach(LocalCoach):
                 open_socket.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+
+def turn_lines(make_turn):
+    """One JSON line with the first sentence as soon as it is ready, then one line with the whole turn."""
+    lines = queue.Queue()
+
+    def work():
+        try:
+            lines.put({"turn": make_turn(lambda first: lines.put({"first": first}))})
+        except Exception as error:
+            logging.getLogger(__name__).warning("Robin's reply failed (%s)", type(error).__name__)
+            lines.put({"turn": None})
+
+    threading.Thread(target=work, name="talk-reply", daemon=True).start()
+    while True:
+        line = lines.get()
+        yield json.dumps(line) + "\n"
+        if "turn" in line:
+            return
 
 
 def talk_file():
@@ -147,11 +170,18 @@ def talk_routes(db, open_job, box_words):
         model.stop_preparing()
         this_turn = object()
         model.preparing = this_turn if data.get("preview") else None
-        turn = talk_turn(model, words, datetime.now(), history=data.get("history", []), earlier=[*older, *data.get("earlier", [])],
-                         memory=memory[-MOST_IN_ONE_PROMPT:], job=job, lesson=data.get("lesson"), spoken=data.get("spoken", False))
-        if model.preparing is this_turn:
-            model.preparing = None
-        return jsonify(turn)
+
+        def make_turn(on_first=None):
+            turn = talk_turn(model, words, datetime.now(), history=data.get("history", []), earlier=[*older, *data.get("earlier", [])],
+                             memory=memory[-MOST_IN_ONE_PROMPT:], job=job, lesson=data.get("lesson"), spoken=data.get("spoken", False),
+                             on_first=on_first)
+            if model.preparing is this_turn:
+                model.preparing = None
+            return turn
+
+        if data.get("early") is True:
+            return Response(turn_lines(make_turn), mimetype="application/x-ndjson")
+        return jsonify(make_turn())
 
     @bp.post("/talk/quiet")
     def quiet():
