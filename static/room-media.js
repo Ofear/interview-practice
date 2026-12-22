@@ -420,6 +420,23 @@ class RoomMedia {
     return 0;
   }
 
+  // A key click fills one or two of the 10 ms windows. A spoken sound, also a soft one, fills at least 4 of 10.
+  lastSpokenSample(rec, data, windowSize, powerLimit) {
+    let spokenUntil = 0;
+    for (let start = 0; start < data.length; start += windowSize) {
+      const end = Math.min(data.length, start + windowSize);
+      let energy = 0;
+      for (let i = start; i < end; i++) energy += data[i] * data[i];
+      const isLoud = energy > powerLimit * (end - start);
+      rec.loudWindows = [...(rec.loudWindows || []), isLoud].slice(-10);
+      rec.afterSpeech = (rec.afterSpeech ?? 100) + 1;
+      if (isLoud && rec.loudWindows.filter(Boolean).length >= 4) rec.afterSpeech = 0;
+      // A word can end softly, so one loud window in the .3 s after it still belongs to it.
+      if (isLoud && rec.afterSpeech <= 30) spokenUntil = end;
+    }
+    return spokenUntil;
+  }
+
   speechPowerLimit(rec, data, rate) {
     const power = data.reduce((sum, value) => sum + value * value, 0) / data.length;
     // A fan can start while the mic is open. Learn a quiet, steady level even during a turn.
@@ -434,7 +451,51 @@ class RoomMedia {
     } else {
       rec.steadyPower = 0;
     }
-    return Math.min(.00022, Math.max(.000016, (rec.noisePower ?? .000055) * 4));
+    const quietRoom = Math.min(.00022, Math.max(.000016, (rec.noisePower ?? .000055) * 4));
+    return Math.max(quietRoom, this.loudRoomLimit(rec, power, rate / data.length));
+  }
+
+  // In a loud room the sound never gets below the fixed level. Then "quiet" depends on your voice and on the room.
+  loudRoomLimit(rec, power, buffersPerSecond) {
+    this.learnVoice(rec, power, buffersPerSecond);
+    this.learnSteadyNoise(rec, power, buffersPerSecond);
+    const steadyLimit = (rec.steadyNoise || 0) * 1.6;
+    if (!(rec.before?.length >= 8)) return steadyLimit;
+    // The sound from before you spoke is background, for example a fan that goes up and down.
+    return Math.max(steadyLimit, Math.min(rec.voice * .1, this.middle(rec.before) * 6));
+  }
+
+  // Your voice level is what you reach for a quarter of a second, so a short "yes" counts and a clap does not.
+  learnVoice(rec, power, buffersPerSecond) {
+    rec.lastSecond = [...(rec.lastSecond || []), power].slice(-Math.floor(buffersPerSecond));
+    const enough = rec.lastSecond.length > buffersPerSecond / 2;
+    rec.voice = Math.max(rec.voice || 0, enough ? this.sorted(rec.lastSecond)[Math.floor(rec.lastSecond.length * .75)] : 0);
+  }
+
+  // A sound that stays at one level for half a second is noise, for example a hum.
+  learnSteadyNoise(rec, power, buffersPerSecond) {
+    const recent = rec.lastSecond.slice(-Math.ceil(buffersPerSecond * .6));
+    const isSteady = recent.length > buffersPerSecond * .5 && Math.max(...recent) < Math.min(...recent) * 1.4;
+    if (isSteady && power > .00022) rec.steadyNoise = power;
+    if (power < rec.steadyNoise / 3) {
+      // It stopped. It can be a long "mmm", so the quiet time starts now.
+      rec.steadyNoise = 0;
+      rec.lastSound = rec.count;
+    }
+  }
+
+  // A voice goes up and down. Steady noise does not, so it must not start a turn.
+  soundsLikeVoice(rec) {
+    const recent = rec.before.slice(-8);
+    return rec.before.length >= 5 && Math.max(...recent) > Math.min(...recent) * 1.4;
+  }
+
+  sorted(values) {
+    return [...values].sort((a, b) => a - b);
+  }
+
+  middle(values) {
+    return values.length ? this.sorted(values)[Math.floor(values.length / 2)] : 0;
   }
 
   async record(autoStop, continuous = false, useJobWords = true) {
@@ -519,9 +580,11 @@ class RoomMedia {
               const followVoice = rec.started && continuous && this.room.dataset.fastTurns === "1";
               const windowSize = followVoice ? Math.round(rate * .01) : data.length;
               const powerLimit = followVoice ? this.speechPowerLimit(rec, data, rate) : .00022;
-              const voicedUntil = this.lastVoiceSample(data, windowSize, powerLimit);
+              const voicedUntil = followVoice ? this.lastSpokenSample(rec, data, windowSize, powerLimit)
+                : this.lastVoiceSample(data, windowSize, powerLimit);
+              const power = data.reduce((sum, sample) => sum + sample * sample, 0) / data.length;
+              if (!rec.started) rec.before = [...(rec.before || []), power].slice(-50);
               if (!voicedUntil && continuous) {
-                const power = data.reduce((sum, sample) => sum + sample * sample, 0) / data.length;
                 rec.noisePower = rec.noisePower === undefined ? power : .9 * rec.noisePower + .1 * power;
               }
               if (voicedUntil) {
@@ -530,7 +593,7 @@ class RoomMedia {
                 rec.voiced = (rec.voiced || 0) + data.length;
                 rec.lastSound = rec.count - data.length + voicedUntil;
                 rec.lastVoiceAt = performance.now() - 1000 * (data.length - voicedUntil) / rate;
-                if (rec.voiced > rate * (continuous ? .12 : .22)) rec.started = true;
+                if (rec.voiced > rate * (continuous ? .12 : .22) && (!continuous || this.soundsLikeVoice(rec))) rec.started = true;
               } else if (continuous && !rec.started && rec.count - rec.lastSound > rate * .12) {
                 rec.voiced = 0;
               }
@@ -550,6 +613,10 @@ class RoomMedia {
                   this.turnIsOver(rec, quietFor / rate, quietSeconds)) {
                 rec.checkEnd = rec.lastVoiceAt;
                 rec.node.port.postMessage("check");
+              }
+              if (continuous && this.noNewWords(rec, quick)) {
+                rec.autoStopped = true;
+                queueMicrotask(autoStop);
               }
             }
             const rate = this.audio.sampleRate;
@@ -602,6 +669,26 @@ class RoomMedia {
     }).catch(() => "");
   }
 
+  // Typing or a changing fan can hide the silence after an answer. Then the live words show the end.
+  noteLiveWords(rec, text, sentAt) {
+    if (text && text !== rec.liveText) {
+      rec.lastNewWords = sentAt;
+      rec.liveText = text;
+    }
+    rec.lastLiveReply = sentAt;
+  }
+
+  noNewWords(rec, quick) {
+    if (!rec.lastNewWords) return false;
+    if (this.isStillLoud(rec)) rec.lastNewWords = performance.now();
+    return rec.lastLiveReply - rec.lastNewWords >= (quick ? 5000 : 8000);
+  }
+
+  // The live reader can miss words. A sound as loud as your voice means that you still speak.
+  isStillLoud(rec) {
+    return this.middle(rec.lastSecond || []) > (rec.voice || 0) * .3;
+  }
+
   turnIsOver(rec, quietSeconds, normalPause) {
     const url = this.room.dataset.turnEnd;
     if (!rec.continuous) return true;
@@ -651,8 +738,11 @@ class RoomMedia {
 
   sendLiveWords(rec) {
     const recordingId = rec.recordingId;
+    const sentAt = performance.now();
     rec.pending = this.livePart(rec, "more").then(text => {
-      if (this.recording !== rec || rec.recordingId !== recordingId || rec.finishing || !text) return;
+      if (this.recording !== rec || rec.recordingId !== recordingId || rec.finishing) return;
+      this.noteLiveWords(rec, text, sentAt);
+      if (!text) return;
       const caption = document.getElementById("live-caption");
       caption.textContent = "Live words: " + text;
       caption.hidden = false;

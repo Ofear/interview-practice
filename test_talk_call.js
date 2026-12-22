@@ -82,6 +82,16 @@ test("with the microphone button Robin never cuts you off", async () => {
   assert.equal(talk.media.cancelled, 1);
 });
 
+test("an empty Send ends a spoken turn, and does nothing when you did not speak", () => {
+  let finished = 0;
+  const talk = fakeCall({finishSpeaking() { finished++; }, send() { assert.fail("nothing to send"); }});
+  talk.sendTyped();
+  assert.equal(finished, 0);
+  talk.media.recording.started = true;
+  talk.sendTyped();
+  assert.equal(finished, 1);
+});
+
 test("a late quiet topic is dropped when something new happened", async () => {
   context.document.hidden = false;
   context.performance = {now:() => 0};

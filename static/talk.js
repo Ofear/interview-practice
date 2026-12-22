@@ -234,6 +234,8 @@ class Talk {
   sendTyped() {
     const box = this.el("talk-text");
     const words = box.value.trim();
+    // An empty Send ends a spoken turn, for example when a TV hides the silence.
+    if (!words && this.active && this.media.recording?.started) return this.finishSpeaking();
     if (!words || this.waiting || !this.active) return;
     box.value = "";
     this.send(words);
