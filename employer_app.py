@@ -72,6 +72,7 @@ def create_employer_app(database):
                       HUMAN_AVATAR=os.getenv("INTERVIEW_HUMAN_AVATAR", "1") != "0",
                       FAST_TURNS=os.getenv("INTERVIEW_FAST_TURNS", "1") != "0",
                       NATURAL_MOTION=os.getenv("INTERVIEW_NATURAL_MOTION", "1") != "0",
+                      FACE=os.getenv("INTERVIEW_FACE", "flashhead"),
                       FIRST_WORD_LIPS=os.getenv("INTERVIEW_FIRST_WORD_LIPS", "1") != "0",
                       SPEAKING_AVATAR=os.getenv("INTERVIEW_SPEAKING_AVATAR", "1") != "0",
                       CALL_TOOLS=os.getenv("INTERVIEW_CALL_TOOLS","1") != "0")
@@ -301,6 +302,7 @@ def create_employer_app(database):
             audit(row, "applicant", "read own report")
             return show_report(row, False)
         if app.config["FAST_TURNS"]:
+            speech.warm_output()
             speech.warm_input(reader if os.getenv("INTERVIEW_JOB_WORDS", "1") != "0" else None)
         return page("answer", row=row, plan=json.loads(row["plan"]), saved=load_progress(g.db,row["id"]))
 

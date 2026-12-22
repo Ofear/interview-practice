@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}Questions unavailable · Robin{% endblock %}{% block content %}
+<section class="panel"><h1>Robin could not write the questions</h1>
+<p>{{ message }}</p><p>Your saved jobs and answers have not changed.</p>
+<p>Go back to try again, or <a href="{{ url_for('home') }}">open your saved jobs</a>.</p></section>
+{% endblock %}

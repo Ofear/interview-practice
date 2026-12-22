@@ -1,0 +1,426 @@
+"use strict";
+
+// A free call with Robin. The microphone, voice and face come from RoomMedia and CallControls, as in the interview.
+class Talk {
+  static REACTIONS = {
+    joke: ["Ha!", "Ha, okay."],
+    hard: ["Oh.", "Oh, I hear you."],
+    question: ["Hmm, let me think.", "Hmm, good question."],
+    plain: ["Mm-hm.", "Right.", "Okay."]
+  };
+  static REACTION_AFTER_MS = 450;
+  static SOUND = "audio/wav";
+  static QUIET_AFTER_MS = 25000;
+  static MOST_QUIET_TOPICS = 2;
+  static MOST_LETTERS_TO_REMEMBER = 40000;
+
+  static reactionKind(words) {
+    if (/\b(?:joke|funny|haha|lol|hilarious|kidding)\b/i.test(words)) return "joke";
+    if (/\b(?:nervous|sad|tired|scared|afraid|worried|angry|hard|difficult|sick|lost|died|stress(?:ed)?|alone|fired)\b/i.test(words)) return "hard";
+    if (/\?\s*$/.test(words) || /^(?:what|why|how|who|when|where|which|can|could|do|does|is|are|should)\b/i.test(words.trim())) return "question";
+    return "plain";
+  }
+
+  // The newest turns that fit in one request, also when the page closes.
+  static newestTurns(turns) {
+    let letters = 0;
+    let first = turns.length;
+    while (first > 0 && turns.length - first < 200 && letters + turns[first - 1].length <= Talk.MOST_LETTERS_TO_REMEMBER) letters += turns[--first].length;
+    return turns.slice(first);
+  }
+
+  // Cut old rows in blocks of 8. The local model then reads only the new words of most turns.
+  static recentStart(count, start) {
+    while (count - start > 16) start += 8;
+    return start;
+  }
+
+  // A quiet room after your last word is sometimes read as "Mm-hmm." or "Yeah."
+  static withoutLastSound(words) { return words.replace(/(?<=[.?!])\s+(?:mm-?hmm|mm-hm|uh-huh|hmm|yeah)[.!]?$/i, ""); }
+
+  // The first sentence is ready sooner than the whole reply. The rest is made while she says it.
+  static speechParts(text) {
+    const first = /^.{2,140}?[.!?](?=\s)/.exec(text)?.[0];
+    return first ? [first, text.slice(first.length).trim()] : [text];
+  }
+
+  constructor(room) {
+    this.room = room;
+    this.el = id => document.getElementById(id);
+    this.media = new RoomMedia(room, text => this.notice(text));
+    this.call = new CallControls(room, this.media, {
+      mic: () => this.toggleMic(), listen: () => this.listen(), end: () => this.end(),
+      cancelMic: keepStream => this.media.cancelMic(false, keepStream)
+    });
+    this.call.state(false, true);
+    this.reset();
+    this.bind();
+    this.warm();
+  }
+
+  reset() {
+    this.rows = [];
+    this.start = 0;
+    this.lesson = null;
+    this.finished = [];
+    this.outsideLesson = [];
+    this.keepNothing = false;
+    this.quietCount = 0;
+    this.waiting = false;
+    this.preview = null;
+    this.lastReaction = "";
+    this.version = (this.version || 0) + 1;
+  }
+
+  notice(text) { this.el("notice").textContent = text; }
+
+  bind() {
+    this.el("start").onclick = () => this.begin();
+    this.el("again").onclick = () => { this.reset(); this.opening = this.loadOpening(); this.begin(); };
+    this.el("send").onclick = () => this.sendTyped();
+    this.el("mic").onclick = () => this.toggleMic();
+    this.el("stop-voice").onclick = () => this.interrupt();
+    this.el("talk-text").onkeydown = event => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); this.sendTyped(); }
+    };
+    this.el("talk-job")?.addEventListener("change", event => event.target.form.submit());
+    this.el("sound").addEventListener("change", () => {
+      if (this.el("sound").checked) return;
+      this.media.clearPrepared();
+      if (this.active) this.interrupt();
+    });
+    this.room.addEventListener("interviewer-finished", () => this.prepareReactions());
+    this.el("remember").onchange = () => { this.opening = this.loadOpening(); };
+    this.el("lesson-list").onclick = event => {
+      const name = event.target.dataset?.lesson;
+      if (name) this.askForLesson(event.target.textContent);
+    };
+    this.el("memory-list").onclick = event => { if (event.target.dataset?.forget !== undefined) this.forget(event.target.closest("li")); };
+    this.el("forget-all").onclick = () => this.forgetAll();
+    this.room.addEventListener("voice-preview", ({detail}) => this.prepareReply(detail.preview, Talk.withoutLastSound(detail.text)));
+    this.quietTimer = setInterval(() => this.checkQuiet(), 1000);
+    window.addEventListener("pagehide", () => {
+      if (this.active) this.saveMemory(true);
+      this.media.cancelMic();
+    });
+  }
+
+  async post(name, body, signal) {
+    const response = await this.media.post(this.room.dataset[name],
+      {...body, job:this.room.dataset.job, remember:this.el("remember").checked}, false, signal);
+    return response.status === 204 ? null : response.json();
+  }
+
+  warm() {
+    this.media.post(this.room.dataset.warm, {beforeCall:true}).catch(() => {});
+    this.opening = this.post("talkWarm", {}).catch(() => {}).then(() => this.loadOpening());
+    this.reactions = new Map();
+  }
+
+  loadOpening() { return this.post("opening", {}).catch(() => null); }
+
+  async begin() {
+    const version = this.version;
+    this.el("start").disabled = true;
+    this.notice("Robin is joining…");
+    // Without sound the talk still works in writing.
+    await this.media.unlock().catch(() => {});
+    const turn = this.requested ? null : await this.opening;
+    if (version !== this.version) return;
+    this.el("start").disabled = false;
+    this.active = true;
+    this.el("mic").hidden = this.call.handsFree;
+    this.el("setup").hidden = this.el("after").hidden = true;
+    this.el("talk").hidden = false;
+    this.el("talk-log").replaceChildren();
+    this.call.state(true);
+    this.notice("");
+    if (this.requested) {
+      const words = this.requested;
+      this.requested = null;
+      return this.send(words);
+    }
+    const first = turn || {say:"Hi, it's Robin. What's on your mind?", origin:"", lesson:null};
+    if (first.askedAbout) this.post("asked", {id:first.askedAbout}).catch(() => {});
+    this.say(first, "");
+  }
+
+  askForLesson(title) {
+    const words = "Teach me about " + title + ".";
+    if (this.active && this.waiting) return this.notice("Robin is still thinking. Pick the lesson again in a moment.");
+    if (this.active) return this.send(words);
+    this.requested = words;
+    const joining = this.el("start").disabled;
+    if (joining) return;
+    if (!this.el("after").hidden) this.reset();
+    this.begin();
+  }
+
+  request(words) {
+    return {text:words, lesson:this.lesson, history:this.rows.slice(this.start),
+      earlier:this.rows.slice(0, this.start).map(row => row.you.slice(0, 300)).filter(Boolean).slice(-80)};
+  }
+
+  // Robin can think while you pause. If you go on speaking, this reply is thrown away.
+  prepareReply(preview, words) {
+    if (!this.active || this.waiting || !this.call.handsFree || words.length > 4000) return;
+    const reply = this.post("dialogue", {...this.request(words), spoken:true, preview:true}, preview.controller.signal).catch(() => null);
+    this.preview = {preview, words, reply};
+    reply.then(turn => {
+      if (turn?.say && !preview.controller.signal.aborted && this.preview?.preview === preview) this.prepareSpeech(turn.say);
+    });
+  }
+
+  // One after the other, after her first words, so they do not slow down the real speech.
+  async prepareReactions() {
+    if (this.reactionsAsked || !this.el("sound").checked) return;
+    this.reactionsAsked = true;
+    for (const line of Object.values(Talk.REACTIONS).flat()) {
+      const sound = this.media.makeTurn({text:line}, Talk.SOUND);
+      await sound.first.then(() => this.reactions.set(line, sound), () => {});
+    }
+  }
+
+  prepareSpeech(text) {
+    const [first, rest] = Talk.speechParts(text);
+    if (!rest) return this.media.prepare({text:first}, "probe");
+    this.media.prepare({text:first}, "prepared", Talk.SOUND);
+    this.media.prepare({text:rest}, "probe");
+  }
+
+  speak(text) {
+    this.prepareSpeech(text);
+    const [first, rest] = Talk.speechParts(text);
+    if (!rest) return this.media.speak(first);
+    return this.media.speak(first, {text:first}, false, () => this.media.speak(rest));
+  }
+
+  preparedReply(words, lastVoiceAt) {
+    const ready = this.preview;
+    this.preview = null;
+    return ready && ready.words === words && ready.preview.at === lastVoiceAt && !ready.preview.controller.signal.aborted ? ready.reply : null;
+  }
+
+  async listen() {
+    if (!this.active || this.waiting || this.media.recording || this.media.transcribing) return;
+    this.listeningSince = performance.now();
+    try {
+      await this.media.record(() => this.finishSpeaking(), this.call.handsFree);
+    } catch {
+      this.notice("The microphone is unavailable. You can type to Robin.");
+      if (this.call.handsFree) this.call.setMuted(true);
+    }
+  }
+
+  toggleMic() {
+    if (this.media.recording) return this.finishSpeaking();
+    return this.listen();
+  }
+
+  async finishSpeaking() {
+    const version = this.version;
+    const lastVoiceAt = this.media.recording?.lastVoiceAt;
+    let words = "";
+    try {
+      words = Talk.withoutLastSound(await this.media.transcribe());
+    } catch {
+      if (version === this.version && this.active && !this.waiting) this.notice("I could not read that. Say it again, or type it.");
+    }
+    if (version !== this.version || !this.active) return;
+    if (words) return this.send(words.slice(0, 4000), true, lastVoiceAt);
+    this.call.listenWhenReady();
+  }
+
+  sendTyped() {
+    const box = this.el("talk-text");
+    const words = box.value.trim();
+    if (!words || this.waiting || !this.active) return;
+    box.value = "";
+    this.send(words);
+  }
+
+  interrupt() {
+    this.media.stopVoice();
+    this.endReaction?.();
+    if (!this.waiting) this.call.listenWhenReady();
+  }
+
+  async send(words, spoken = false, lastVoiceAt) {
+    if (this.waiting) return;
+    const version = this.version;
+    this.waiting = true;
+    this.quietCount = 0;
+    this.media.stopVoice();
+    this.media.cancelMic(false, true);
+    this.show("You", words);
+    if (!this.lesson) this.outsideLesson.push(words);
+    const reply = this.preparedReply(words, lastVoiceAt) || this.post("dialogue", {...this.request(words), spoken}).catch(() => null);
+    reply.then(turn => { if (turn?.say && version === this.version) this.prepareSpeech(turn.say); });
+    const [turn] = await Promise.all([reply, this.reactWhileWaiting(reply, words)]);
+    const answer = turn || await this.post("dialogue", {...this.request(words), spoken}).catch(() => null);
+    if (version !== this.version || !this.active) return;
+    this.waiting = false;
+    if (!answer) {
+      this.el("talk-text").value ||= words;
+      this.notice("Robin could not answer. Your words are in the box. You can send them again.");
+      this.call.listenWhenReady();
+      return;
+    }
+    this.notice("");
+    this.say(answer, words);
+  }
+
+  // A short sound such as "Mm-hm", only when the reply is not ready and the sound is.
+  async reactWhileWaiting(reply, words) {
+    const slow = Symbol("slow");
+    const first = await Promise.race([reply, new Promise(resolve => setTimeout(resolve, Talk.REACTION_AFTER_MS, slow))]);
+    if (first !== slow || !this.active || !this.el("sound").checked) return;
+    const lines = Talk.REACTIONS[Talk.reactionKind(words)].filter(line => line !== this.lastReaction && this.reactions.has(line));
+    if (!lines.length) return;
+    this.lastReaction = lines[Math.floor(Math.random() * lines.length)];
+    this.media.reaction = this.reactions.get(this.lastReaction);
+    await new Promise(resolve => {
+      const limit = setTimeout(resolve, 3000);
+      this.endReaction = () => { clearTimeout(limit); resolve(); };
+      this.media.speak(this.lastReaction, {text:this.lastReaction}, false, this.endReaction);
+    });
+  }
+
+  say(turn, words) {
+    if (turn.forget && this.lesson) this.outsideLesson.push(words);
+    if (turn.forget === "all") this.keepNothing = true;
+    this.lesson = turn.lesson;
+    if (turn.finished) this.finished.push(turn.finished);
+    this.rows.push({you:words.slice(0, 1200), robin:turn.say});
+    this.start = Talk.recentStart(this.rows.length, this.start);
+    this.show("Robin", turn.say, turn);
+    this.showLessonPlace();
+    this.call.caption(turn.say);
+    this.speak(turn.say);
+  }
+
+  showLessonPlace() {
+    const place = this.el("lesson-place");
+    const title = this.lesson && document.querySelector(`[data-lesson="${this.lesson.id}"]`)?.textContent;
+    place.hidden = !title;
+    place.textContent = title ? `Lesson: ${title} · step ${this.lesson.step + 1} · say “next” or “stop”` : "";
+  }
+
+  show(who, text, turn = {}) {
+    const row = document.createElement("div");
+    row.className = who === "You" ? "talk-you" : "talk-robin";
+    const name = document.createElement("strong");
+    name.textContent = who;
+    const line = document.createElement("p");
+    line.textContent = text;
+    row.append(name, line);
+    if (turn.source) {
+      const link = document.createElement("a");
+      link.href = turn.source;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Checked notes · read source ↗";
+      const small = document.createElement("small");
+      small.append(link);
+      row.append(small);
+    }
+    const log = this.el("talk-log");
+    log.append(row);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  nobodySpeaks() {
+    const recording = this.media.recording;
+    return Boolean(recording) && !recording.started && !recording.finishing && !this.media.speaking && !this.media.transcribing && !this.waiting;
+  }
+
+  async checkQuiet() {
+    // With the microphone button the page cannot tell if you are speaking, so Robin stays quiet too.
+    if (!this.active || !this.call.handsFree || this.call.muted || !this.nobodySpeaks()) return;
+    if (document.hidden || this.el("talk-text").value || this.quietCount >= Talk.MOST_QUIET_TOPICS) return;
+    if (performance.now() - this.listeningSince < Talk.QUIET_AFTER_MS) return;
+    const version = this.version;
+    const rowsBefore = this.rows.length;
+    this.quietCount++;
+    this.listeningSince = performance.now();
+    const {history, lesson} = this.request("");
+    const turn = await this.post("quiet", {history, lesson}).catch(() => null);
+    // You started to speak while she was thinking, so she lets you talk.
+    if (!turn || version !== this.version || !this.active || this.rows.length !== rowsBefore || !this.nobodySpeaks()) return;
+    this.media.cancelMic(false, true);
+    this.say(turn, "");
+  }
+
+  saveMemory(leaving = false) {
+    if (this.keepNothing || !this.el("remember").checked || (!this.outsideLesson.length && !this.finished.length)) return Promise.resolve(null);
+    const body = JSON.stringify({said:Talk.newestTurns(this.outsideLesson), lessons:[...new Set(this.finished)]});
+    this.outsideLesson = [];
+    this.finished = [];
+    return fetch(this.room.dataset.remember, {method:"POST", keepalive:leaving, body,
+      headers:{"Content-Type":"application/json", "X-Room-Token":this.room.dataset.token}})
+      .then(response => response.ok ? response.json() : {failed:true}).catch(() => ({failed:true}));
+  }
+
+  async end() {
+    if (!this.active) return;
+    this.active = false;
+    this.version++;
+    const version = this.version;
+    this.media.stopVoice();
+    this.media.clearPrepared();
+    this.media.cancelMic();
+    this.media.closeCamera();
+    this.call.state(false);
+    this.el("talk").hidden = true;
+    this.el("after").hidden = false;
+    this.el("after-text").textContent = "Robin is thinking about what to remember…";
+    this.el("after-title").focus();
+    const saved = await this.saveMemory();
+    if (saved?.memory) this.showMemory(saved.memory);
+    if (version !== this.version) return;
+    const added = saved?.added || 0;
+    this.el("after-text").textContent = saved?.failed ? "Robin could not save what to remember from this talk." : added > 0 ? `Robin will remember ${added} new ${added === 1 ? "thing" : "things"}. You can read or delete them below.`
+      : "Robin has nothing new to remember from this talk.";
+  }
+
+  showMemory(rows) {
+    this.el("memory-list").replaceChildren(...rows.map(row => {
+      const item = document.createElement("li");
+      item.dataset.id = row.id;
+      const said = document.createElement("span");
+      said.textContent = (row.kind === "lesson" ? "Lesson: " : "") + row.said;
+      const when = document.createElement("small");
+      when.textContent = row.when;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-action";
+      button.dataset.forget = "";
+      button.textContent = "Forget";
+      item.append(said, " ", when, " ", button);
+      return item;
+    }));
+    this.el("memory-count").textContent = rows.length;
+  }
+
+  async forget(item) {
+    try {
+      await this.post("forget", {id:Number(item.dataset.id)});
+      item.remove();
+      this.el("memory-count").textContent = this.el("memory-list").children.length;
+      if (!this.active) this.opening = this.loadOpening();
+    } catch { this.notice("Robin could not forget this. Try again."); }
+  }
+
+  async forgetAll() {
+    if (!this.el("memory-list").children.length || !confirm("Delete everything Robin remembers? This cannot be undone.")) return;
+    try {
+      await this.post("forget", {all:true});
+      this.showMemory([]);
+      if (!this.active) this.opening = this.loadOpening();
+    } catch { this.notice("Robin could not forget this. Try again."); }
+  }
+}
+
+if (typeof document !== "undefined" && document.getElementById("talk-log")) {
+  window.talk = new Talk(document.getElementById("room"));
+}

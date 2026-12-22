@@ -96,6 +96,10 @@ def add_mouth_cues(wav, alignments, sample_rate):
     first = next((p.phoneme for p in alignments if p.phoneme not in ("^", "_", " ", "ˈ", "ˌ")), "")
     if first[:1] and first[0] in "aeiouɑɒæʌɔɛəɚɝʊɐɪɨy":
         chunks += wav_chunk(b"rbop", b"\x01")
+    final_sound = next((p.phoneme for p in reversed(alignments)
+                        if p.phoneme not in ("_", " ", "$", ".", ",", "!", "?", "ː", "ˈ", "ˌ")), "")
+    if final_sound in ("b", "p", "m"):
+        chunks += wav_chunk(b"rbcl", b"\x01")
     if has_dental_contact:
         chunks += wav_chunk(b"rbm3", teeth)
     chunks += wav_chunk(b"rbm2", jaw)

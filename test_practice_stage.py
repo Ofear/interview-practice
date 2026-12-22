@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from test_plan_samples import use_sample_model
 from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -21,6 +22,7 @@ LEAD = "https://www.fdehub.org/p/one-conversation"
 
 class PrivatePracticeTests(unittest.TestCase):
     def setUp(self):
+        use_sample_model(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.database = Path(temp.name) / "practice.db"
@@ -207,7 +209,7 @@ class PrivatePracticeTests(unittest.TestCase):
                 "In the way we do interviews, coming from the decomposition style of interview, the case changes.")
         def read(company, role):
             return research.live_reports(company, role, TODAY)
-        with patch("research.discover_fde", return_value=[LEAD]), patch("research.discover_web", return_value=[]), \
+        with patch("research.discover_fde", return_value=[LEAD]), patch("research.discover_web", return_value=([], 0)), \
              patch("research.discover_dev", return_value=[]), patch("research.read_article", return_value=("A talk", "2026-11-17", body)):
             found, errors = read("Example", "FDE")
             self.assertEqual((len(found), errors), (1, 0))

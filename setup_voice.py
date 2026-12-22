@@ -39,6 +39,20 @@ FLUENT_FILES = (
 CHECK_MODEL_NAME = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 CHECK_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{CHECK_MODEL_NAME}.tar.bz2"
 CHECK_SHA = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714"
+GREETING_MODEL = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+GREETING_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{GREETING_MODEL}.tar.bz2"
+GREETING_SHA = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"
+
+LIVE_MODEL_NAME = "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25"
+LIVE_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{LIVE_MODEL_NAME}.tar.bz2"
+LIVE_SHA = "78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db6358"
+
+KOKORO = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/"
+KOKORO_FILES = (
+    ("model.onnx", "onnx/model.onnx", "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"),
+    ("tokenizer.json", "tokenizer.json", "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34"),
+    ("voices/af_heart.bin", "voices/af_heart.bin", "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"),
+)
 
 ASSETS = (
     ("voice.onnx", PIPER, "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22"),
@@ -57,6 +71,9 @@ ASSETS = (
      "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"),
     ("olmo.gguf", OLMO, "f20a42d5d72d467c11aebd2de940389c4ad9511febf14957dbcfd3789bedf3bf"),
 )
+SPOKEN_QWEN = ("spoken-qwen3.5-2b.gguf", "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/"
+               "f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+               "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223")
 
 def install_language_model(root, url, checksum):
     size = 4_471_601_792
@@ -143,6 +160,26 @@ def install(root, name, url, checksum):
             file.rename(target)
 
 
+def install_readers(root):
+    answers = os.getenv("INTERVIEW_ANSWER_READER", "1") != "0"
+    recheck = (os.getenv("INTERVIEW_FLUENT_SPEECH", "1") != "0"
+               and os.getenv("INTERVIEW_SPEECH_DEVICE") != "cpu"
+               and os.getenv("INTERVIEW_WORD_RECHECK", "1") != "0")
+    if answers or recheck:
+        install(root, CHECK_MODEL_NAME, CHECK_URL, CHECK_SHA)
+    if answers and os.getenv("INTERVIEW_GREETING_MODEL", GREETING_MODEL) == GREETING_MODEL:
+        install(root, GREETING_MODEL, GREETING_URL, GREETING_SHA)
+    if os.getenv("INTERVIEW_LIVE_READER", "streaming") != "vosk":
+        install(root, LIVE_MODEL_NAME, LIVE_URL, LIVE_SHA)
+
+
+def install_kokoro(root):
+    folder = root / "kokoro-82m"
+    (folder / "voices").mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, path, checksum in KOKORO_FILES:
+        install(folder, name, KOKORO + path, checksum)
+
+
 if __name__ == "__main__":
     root = model_dir()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -159,6 +196,9 @@ if __name__ == "__main__":
             fluent.mkdir(mode=0o700, exist_ok=True)
             for name, checksum in FLUENT_FILES:
                 install(fluent, name, FLUENT_MODEL + name, checksum)
-            if os.getenv("INTERVIEW_WORD_RECHECK", "1") != "0":
-                install(root, CHECK_MODEL_NAME, CHECK_URL, CHECK_SHA)
+        install_readers(root)
+        if os.getenv("INTERVIEW_VOICE", "kokoro") == "kokoro":
+            install_kokoro(root)
+        if (os.getenv("INTERVIEW_SPOKEN_FILE") or SPOKEN_QWEN[0]) == SPOKEN_QWEN[0]:
+            install(root, *SPOKEN_QWEN)
     print(f"Local room models ready in {root}.")

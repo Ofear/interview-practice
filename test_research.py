@@ -1,5 +1,6 @@
 import json
 import unittest
+from test_plan_samples import use_sample_model
 from datetime import date
 from unittest.mock import patch
 
@@ -23,6 +24,9 @@ CHECKED = json.dumps([
 
 
 class ResearchTests(unittest.TestCase):
+    def setUp(self):
+        self.writer = use_sample_model(self)
+
     def read(self, article=ARTICLE, company="Acme", role="Software Engineer"):
         with patch.object(r, "read_article", return_value=article):
             return r.report_from_article(URL, company, role, TODAY)
@@ -32,10 +36,15 @@ class ResearchTests(unittest.TestCase):
         with patch.object(r, "live_reports", return_value=([report, report], 0)):
             pack = r.build_pack("Acme", "Software Engineer", "Python", True, TODAY)
         self.assertEqual(len(pack["reports"]), 1)
-        self.assertEqual(pack["questions"][:2], [
-            {"text": "How would you test a payment system?", "origin": "Reported question", "source": URL},
-            {"text": r.THEMES["coding"], "origin": "App wrote this from a report", "source": URL},
+        sourced = [(q["text"], q["origin"], q["source"]) for q in pack["questions"] if q["source"]]
+        self.assertEqual(sourced, [
+            ("How would you test a payment system?", "Reported question", URL),
+            ("Two teams have different goals. How would you code a Python check for two equal payment IDs?", "AI practice from a report", URL),
         ])
+        work = self.writer.call_args_list[1].args[1]
+        self.assertEqual(work["kind"], "work")
+        self.assertEqual(work["evidence"]["first"]["quote"], report.quote)
+        self.assertIn("coding", work["evidence"]["first"]["note"])
         self.assertTrue(any("Python" in q["text"] for q in pack["questions"] if not q["source"]))
 
     def test_old_future_undated_and_wrong_company_role(self):
@@ -87,15 +96,15 @@ class ResearchTests(unittest.TestCase):
             self.assertEqual(len(r.reviewed("Acme", "Forward Deployed Engineer (FDE)", TODAY)), 2)
 
     def test_unread_page_and_search_snippet_do_not_generate_a_source(self):
-        with patch.object(r, "discover_web", return_value=[URL]), patch.object(r, "discover_dev", return_value=[]), \
+        with patch.object(r, "discover_web", return_value=([URL], 0)), patch.object(r, "discover_dev", return_value=[]), \
              patch.object(r, "read_article", side_effect=requests.Timeout):
             pack = r.build_pack("Acme", "Software Engineer", "", True, TODAY)
         self.assertTrue(pack["limited"])
         self.assertFalse(pack["reports"])
-        self.assertTrue(all(q["origin"] == "App wrote this for the job" for q in pack["questions"]))
+        self.assertTrue(all(q["origin"] == "AI practice from the job" for q in pack["questions"]))
 
     def test_only_public_company_and_role_reach_search(self):
-        with patch.object(r, "discover_web", return_value=[]) as search, patch.object(r, "discover_dev", return_value=[]):
+        with patch.object(r, "discover_web", return_value=([], 0)) as search, patch.object(r, "discover_dev", return_value=[]):
             r.build_pack("Acme", "Engineer", "private note from resume", True, TODAY)
         search.assert_called_once_with("Acme", "Engineer")
 
@@ -106,6 +115,16 @@ class ResearchTests(unittest.TestCase):
             self.assertFalse(r.build_pack("Acme", "Sales", "", False, TODAY)["reports"])
             self.assertFalse(r.build_pack("Acme", "FDE", "", False, date(2028, 1, 1))["reports"])
             network.assert_not_called()
+
+    def test_partial_web_failure_is_visible_and_does_not_lose_a_good_report(self):
+        with patch.object(r, "DDGS") as client, patch.object(r, "discover_dev", return_value=[]), \
+                patch.object(r, "read_article", return_value=ARTICLE):
+            client.return_value.text.side_effect = [requests.Timeout(), [{"href": URL}], []]
+            result = r.collect_reports("Acme", "Software Engineer", True, TODAY)
+        self.assertTrue(result["limited"])
+        self.assertEqual([article["url"] for article in result["reports"]], [URL])
+        self.assertEqual(client.return_value.text.call_count, 3)
+        self.assertTrue(all(call.kwargs["timelimit"] == "y" for call in client.return_value.text.call_args_list))
 
     def test_search_results_use_only_supported_article_addresses(self):
         for invalid in ["http://localhost/a", "https://dev.to@localhost/a/b", "https://dev.to:123/a/b",

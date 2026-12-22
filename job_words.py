@@ -15,7 +15,7 @@ from setup_voice import CHECK_MODEL_NAME, model_dir
 TERMS = ["FDE", "API", "SQL", "Python", "TypeScript", "Kubernetes", "LLM", "RAG", "CRM", "CI/CD", "JavaScript",
          "PostgreSQL", "Docker", "Terraform", "Kafka", "AWS", "Azure", "React", "Node.js", "OAuth",
          "GraphQL", "database", "queue", "server", "algorithm", "software", "C++", "C#", ".NET",
-         "Java", "Linux", "Rust", "Go", "billing", "ledger", "accrual", "reconciliation", "EBITDA", "IFRS"]
+         "Java", "Linux", "Rust", "Go", "billing", "ledger", "accrual", "reconciliation", "EBITDA", "IFRS", "Postgres", "Redis", "FastAPI", "Django", "PyTorch", "NumPy", "pytest"]
 
 
 def terms_for(job):
@@ -150,7 +150,11 @@ def has_negation(words):
     return any(word in ("no", "not", "never", "without", "cannot") or word.endswith(("n't", "n’t")) for word in words)
 
 
-def clear_reading(draft, parts, terms):
+def near_negative(tokens, start, end):
+    return any(has_negation([tokens[i]]) for i in range(max(0, start - 3), min(len(tokens), end + 2)))
+
+
+def clear_reading(draft, parts, terms, protect_context=False):
     """Restore words and punctuation only from a clear independent reading of this audio."""
     spoken = [word for part in parts for word in (part.words or [])]
     if not spoken or not draft.strip():
@@ -169,7 +173,8 @@ def clear_reading(draft, parts, terms):
         if change == "equal":
             result.extend(w.word.strip() for w in spoken[start:end])
             continue
-        protected = (touches_name(old_names, left, right)
+        protected = (protect_context and (near_negative(old, left, right) or near_negative(new, start, end))
+                     or touches_name(old_names, left, right)
                      or has_negation(old[left:right]) != has_negation(new[start:end])
                      or old[left:right] == ["sequel"] and new[start:end] == ["sql"]
                      or touches_name(new_names, start, end))
@@ -200,13 +205,30 @@ def fluent_reading(draft, parts, terms):
         return [tokens[max(0,i-2):i+4] for i,token in enumerate(tokens) if has_negation([token])]
     if negative_phrases(old) != negative_phrases(new):
         # The same "not" can attach to a different action even if its count is unchanged.
-        return None
+        return clear_reading(draft, parts, terms, protect_context=True)
     for change, left, right, a, b in SequenceMatcher(None,old,new,autojunk=False).get_opcodes():
         if change != "equal" and (touches_name(old_names,left,right) or touches_name(new_names,a,b)):
             return clear_reading(draft,parts,terms)
     if "sequel" in old and "sql" in new:
         return clear_reading(draft,parts,terms)
     return text
+
+
+def split_reading(old, new):
+    """Check a joined word followed by an article and a similar sounding noun."""
+    if len(old) != 3 or len(new) != 4:
+        return False
+    articles = {"a", "an", "the"}
+    if old[1] not in articles or new[2] not in articles:
+        return False
+    first, second = new[:2]
+    if (min(len(first), len(second)) < 2 or len(old[0]) < 5
+            or len(old[2]) < 3 or old[2][:2] != new[3][:2]
+            or SequenceMatcher(None, old[2], new[3]).ratio() < .65):
+        return False
+    joined = pronunciation(old[0])
+    separate = pronunciation(first + " " + second).replace(" ", "")
+    return bool(joined and separate and SequenceMatcher(None, joined, separate).ratio() >= .75)
 
 
 def check_uncertain_words(parts, text, alternative, terms, interval=None):
@@ -220,7 +242,9 @@ def check_uncertain_words(parts, text, alternative, terms, interval=None):
         if right-left == b-a:
             word_map.update(zip(range(left,right), words[a:b]))
     alt = [normalized(w) for w in alternative.split()]
-    names = job_spans(heard, {normalized(t) for t in terms})
+    protected = {normalized(t) for t in terms}
+    names = job_spans(heard, protected)
+    other_names = job_spans(alt, protected)
     first, last = 0, len(heard)
     if interval is not None:
         begin, finish = interval
@@ -231,7 +255,19 @@ def check_uncertain_words(parts, text, alternative, terms, interval=None):
     for tag, left, right, start, end in SequenceMatcher(None, heard[first:last], alt, autojunk=False).get_opcodes():
         left += first
         right += first
-        if tag != "replace" or right-left != end-start or left == first or right == last:
+        if tag != "replace" or left == first or right == last or touches_name(other_names, start, end):
+            continue
+        if near_negative(heard, left, right) or near_negative(alt, start, end):
+            continue
+        if right-left != end-start:
+            old, new = heard[left:right], alt[start:end]
+            if (split_reading(old, new) and not has_negation(old + new)
+                    and not touches_name(names, left, right)
+                    and left in word_map and word_map[left].probability < .7
+                    and start > 0 and end < len(alt)
+                    and heard[left-1] == alt[start-1] and heard[right] == alt[end]):
+                shown[left] = re.sub(re.escape(old[0]), lambda _: " ".join(new[:2]), shown[left], count=1, flags=re.I)
+                shown[right-1] = re.sub(re.escape(old[-1]), lambda _: new[-1], shown[right-1], count=1, flags=re.I)
             continue
         for i, other in zip(range(left,right), alt[start:end]):
             old = heard[i]
@@ -362,7 +398,38 @@ class JobWordReader:
                     self.word_check.decode_stream(stream)
                 self.warmed = True
 
-    def read(self, pcm, draft, terms):
+    def check_welcome(self, samples, text, draft):
+        import numpy as np
+        words = [normalized(w) for w in text.split()]
+        if (not self.check_enabled or len(samples) > 3 * 16000 or len(words) > 4
+                or words[:-2] not in ([], ["hi"], ["hey"], ["hello"], ["alright"], ["all", "right"])
+                or words[-2:-1] != ["good"] or has_negation(words)
+                or re.search(r"\b(wait|stop|no|not|never|hold|pause|later|don[’']t|can[’']t)\b",
+                             draft + " " + text, re.I)):
+            return text
+        if words[-1] in ("morning", "afternoon", "evening", "luck", "bye"):
+            return text
+        self.load_check()
+        voiced = np.flatnonzero(samples)
+        if not self.word_check or not voiced.size:
+            return text
+        clip = samples[voiced[0]:voiced[-1]+1]
+        slower = np.interp(np.arange(0, len(clip), .85), np.arange(len(clip)), clip).astype("float32")
+        try:
+            readings = []
+            for pad in (0, 1280):
+                stream = self.word_check.create_stream()
+                stream.accept_waveform(16000, np.pad(slower, (pad, 6400)))
+                self.word_check.decode_stream(stream)
+                readings.append(stream.result.text.strip())
+        except (ValueError, OSError, RuntimeError):
+            return text
+        if readings[0] == readings[1] and re.fullmatch(
+                r"(?:(?:hi|hello|hey)[, !]+)?good (morning|afternoon|evening)[.!]?", readings[0], re.I):
+            return readings[0]
+        return text
+
+    def read(self, pcm, draft, terms, welcome=False):
         if not self.ready() or (not self.fluent and (not draft.strip() or not terms)):
             return draft
         try:
@@ -370,6 +437,13 @@ class JobWordReader:
             with self.lock:
                 self.load_model()
                 samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+                if self.check_enabled and len(samples) > 3 * 16000:
+                    # Browser buffers add variable digital silence. Keep every nonzero sample.
+                    voiced = samples != 0
+                    if voiced.any():
+                        start = voiced.argmax()
+                        stop = len(samples) - voiced[::-1].argmax()
+                        samples = np.pad(samples[start:stop], (1280, 3200))
                 def transcribe(hints, align_words=False):
                     parts, _ = self.model.transcribe(samples, language="en", beam_size=3, temperature=0,
                         hotwords=hints, without_timestamps=not align_words, word_timestamps=align_words,
@@ -384,7 +458,8 @@ class JobWordReader:
                         if not confident or not samples.size or np.max(np.abs(samples)) < .008:
                             return draft
                 if not terms:
-                    return self.recheck(samples, neutral, clear, terms, draft) if self.fluent and clear else (clear or draft)
+                    text = self.recheck(samples, neutral, clear, terms, draft) if self.fluent and clear else (clear or draft)
+                    return self.check_welcome(samples, text, draft) if welcome else text
                 reading = " ".join(p.text.strip() for p in transcribe(", ".join(terms) + "."))
                 def clear_words():
                     words = [w for part in (neutral or transcribe(None, align_words=True)) for w in part.words]
@@ -413,6 +488,51 @@ class JobWordReader:
                     else:
                         retry = False
                 if retry:
-                    return self.read(pcm, draft, terms)
+                    return self.read(pcm, draft, terms, welcome)
             logging.getLogger(__name__).warning("Job word check unavailable (%s)", type(exc).__name__)
             return draft
+
+
+def apply_job_words(text, terms):
+    """Keep the speaker's sentence. Correct only terms enabled for this job."""
+    if not text or not terms:
+        return text
+    names = {t.casefold(): t for t in terms}
+    technical = re.search(r"\b(?:deploy\w*|database|server|cache|backend|query|sql|code|programming|api|stack|framework|script|python|kubernetes)\b", text, re.I)
+    variants = {}
+    for name, spelling in names.items():
+        parts = re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+", spelling)
+        if len(parts) > 1 and "".join(parts) == spelling:
+            variants[" ".join(parts).casefold()] = spelling
+        if len(name) > 2 and (spelling != name or spelling in TERMS):
+            variants[name] = spelling
+    if technical:
+        for variant, term in (("post gres","postgres"), ("posters","postgres"), ("post grass","postgres"),
+                              ("pie thon","python"), ("pie ton","python"), ("a rides cache","redis"),
+                              ("arides cache","redis"), ("type script","typescript"), ("fast api","fastapi")):
+            if term in names:
+                variants[variant] = "a " + names[term] + " cache" if variant.endswith(" cache") else names[term]
+        if "postgresql" in names and "postgres" not in names:
+            variants["post gres"] = "Postgres"
+    # A distinctive name may differ by one unstressed vowel. Avoid changing ordinary words.
+    for token in re.findall(r"\b[A-Z][a-z]{5,}\b", text):
+        if token.casefold() in names:
+            continue
+        choices = [term for term in terms if term.istitle() and len(term) == len(token)
+                   and term[0] == token[0] and term[-3:] == token[-3:]
+                   and sum(x != y for x,y in zip(term,token)) == 1
+                   and all(x == y or (x in 'aeiou' and y in 'aeiou') for x,y in zip(term,token))]
+        if len(choices) == 1:
+            variants[token.casefold()] = choices[0]
+    if not variants:
+        return text
+    pattern = r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(variants, key=len, reverse=True))) + r")(?!\w)"
+    def replace(match):
+        word = match[0].casefold()
+        if word == "fast api" and re.search(r"\b(?:a|very|really|fairly|quite)\s+$", text[:match.start()], re.I):
+            return match[0]
+        if word == "posters" and (not re.search(r"\b(?:with|using|in|to|on|from|into|and)\s+$", text[:match.start()], re.I)
+                                  or re.search(r"\b(?:print\w*|wall|design|posters? for|advertising|flyers?)\b", text, re.I)):
+            return match[0]
+        return variants[word]
+    return re.sub(pattern, replace, text, flags=re.I)

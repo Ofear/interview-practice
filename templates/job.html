@@ -1,15 +1,40 @@
 {% extends "base.html" %}{% block title %}{{ job.role }} · Interview practice{% endblock %}{% block content %}
-<a class="back" href="{{ url_for('home') }}">← All jobs</a><p class="company">{{ job.company }}</p><h1>{{ job.role }}</h1>
-<div class="layout"><section class="panel">{% if config.ROOM_ENABLED %}<section class="round-list" id="rounds"><h2>Interview rounds</h2><p>Practise one session at a time. These are Robin’s practice rounds for this job.</p>
-{% for r in rounds %}<details><summary>{{ r.position }}. {{ r.title }}{% if r.status %} · {{ r.status }}{% endif %}</summary><ul>{% for q in r.questions %}<li>{{ q.text }} <small>{{ q.origin }}</small></li>{% endfor %}</ul>
+<a class="back" href="{{ url_for('home') }}">← All jobs</a><div class="job-intro"><div><p class="company">{{ job.company }}</p><h1>{{ job.role }}</h1>
+<p class="job-stats">{{ pack.questions|length }} questions{% if config.ROOM_ENABLED %} · {{ rounds|length }} rounds{% endif %} · {{ pack.reports|length }} interview reports</p></div>
+{% if config.ROOM_ENABLED %}<p><a class="button" href="{{ url_for('room.page', job_id=job.id) }}">Meet the interviewer →</a>{% if config.TALK %} <a href="{{ url_for('talk.page', job=job.id) }}">Talk to Robin first</a>{% endif %}</p>{% endif %}</div>
+<div class="layout"><section class="panel">{% if config.ROOM_ENABLED %}<section class="round-list" id="rounds"><h2>Interview rounds</h2><p>Practise one session at a time. Robin chose these practice rounds. The company may use other rounds.</p>
+{% for r in rounds %}<details><summary>{{ r.position }}. {{ r.title }}{% if r.status %} · {{ r.status }}{% endif %}</summary><ul>{% for q in r.questions %}<li>{{ q.text }} <small>{{ q.origin }}{% if q.source %} · <a href="{{ q.source }}" target="_blank" rel="noopener noreferrer">Read source ↗</a>{% endif %}</small></li>{% endfor %}</ul>
 <a href="{{ url_for('room.page',job_id=job.id,stage=r.id) }}">Open round {{ r.position }} →</a></details>{% endfor %}
-<details><summary>Add another round</summary><form method="post" action="{{ url_for('more_rounds',job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}">
-<label for="round-title">Round name</label><input required id="round-title" name="title" maxlength="80"><label for="kind">Type of interview</label><select id="kind" name="kind">{% for kind, title in kinds.items() %}<option value="{{kind}}">{{title}}</option>{% endfor %}</select> <details><summary>Pick questions from this job</summary><p>Leave these empty to let Robin choose.</p>{% for question in pack.questions %}<label class="check"><input type="checkbox" name="question" value="{{loop.index0}}"> {{question.text}}</label>{% endfor %}</details><button>Add round</button></form></details></section>{% endif %}<h2>All job questions</h2>
-{% if config.ROOM_ENABLED %}<p><a class="button" href="{{ url_for('room.page', job_id=job.id) }}">Meet the interviewer →</a></p>{% endif %}
-<a class="button" href="{{ url_for('practice', job_id=job.id, number=1) }}">Start practice →</a>
-<ol class="questions">{% for q in pack.questions %}<li><span class="origin {{ 'reported' if q.origin == 'Reported question' }}">{{ q.origin }}</span><a href="{{ url_for('practice', job_id=job.id, number=loop.index) }}">{{ q.text }}</a></li>{% endfor %}</ol></section>
-<aside><h2>Interview reports</h2>
-<p>{% if not pack.online %}Web search was off.{% elif pack.limited %}Some sites did not return usable results.{% else %}Web search finished.{% endif %} Prepared {{ pack.checked }}.</p>
+<details id="round-picker"><summary>Add another round</summary>
+{% if exercises %}<p>Choose a coding task or draw a system design. You can also add a new interview round.</p>{% endif %}<form method="post" class="plan-form" action="{{ url_for('more_rounds',job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}"><input type="hidden" name="plan" value="{{ plan }}">
+<label for="round-title">Round name</label><input required id="round-title" name="title" maxlength="80"><label for="kind">Type of interview</label><select id="kind" name="kind">{% for kind, title in kinds.items() %}<option value="{{kind}}">{{title}}</option>{% endfor %}</select>
+{% for group, items in exercises.items() %}
+<label hidden data-exercise="{{group}}">Practice task
+<select name="exercise" disabled>{% for key, name in items %}<option value="{{key}}">{{name}}</option>{% endfor %}</select>
+</label>
+{% endfor %}
+<details id="question-picker"><summary>Pick questions from this job</summary><p>Leave these empty for new AI questions about your round.</p>{% for question in pack.questions %}<label class="check"><input type="checkbox" name="question" value="{{loop.index0}}"> {{question.text}}</label>{% endfor %}</details><p class="hint">Robin will use the round name and job post.{% if config.WEB_ENABLED and pack.online %} She will check the web again using the company and role.{% endif %}</p><button>Add round</button><p role="status"></p></form></details></section>{% endif %}<h2>All job questions</h2>
+<a class="button" href="{{ url_for('practice', job_id=job.id, number=1) }}">Practise in writing →</a>
+{% if pack.questions|length > 4 %}<input id="question-filter" type="search" aria-label="Find a practice question" placeholder="Find a question by word or topic">
+<p id="no-questions" role="status" hidden>No questions match. Try a different word.</p>{% endif %}
+<ol class="questions">{% for q in pack.questions %}<li data-topic="{{ q.skill }}" data-number="{{ loop.index }}"><span class="origin {{ 'reported' if q.origin == 'Reported question' }}">{{ q.origin }}</span><a href="{{ url_for('practice', job_id=job.id, number=loop.index) }}">{{ q.text }}</a>{% if q.focus %}<small>From the post · {{ q.focus }}</small>{% endif %}{% if q.source %}<small><a href="{{ q.source }}" target="_blank" rel="noopener noreferrer">Read source ↗</a></small>{% endif %}</li>{% endfor %}</ol></section>
+<aside><h2>Question sources</h2>
+{% if earlier %}<p><strong>Older question list.</strong> Update it to get new AI questions for each round.</p>
+{% else %}<p>Robin wrote the practice questions from your job post. Only “Reported question” means someone shared the exact words.</p>{% endif %}
+<details><summary>Read the saved job post</summary><p class="job-post">{{ job.details or job.role }}</p></details>
+{% if config.AI_PLANS %}
+<form class="plan-form" method="post" action="{{ url_for('refresh',job_id=job.id) }}">
+<input type="hidden" name="token" value="{{ session.token }}"><input type="hidden" name="plan" value="{{ plan }}">
+{% if config.WEB_ENABLED %}<label class="check"><input type="checkbox" name="online"{% if pack.online %} checked{% endif %}> Search for recent company interviews</label>
+<p class="hint">Only the company and job title go to web search.</p>{% endif %}
+{% if saved %}<p>Robin will save a new job. Your answers stay here.</p>{% else %}<p class="hint">This replaces the first three rounds. Extra rounds stay as they are.</p>{% endif %}
+<button>{{ 'Write new questions in a copy' if saved else 'Update questions' }}</button><p role="status"></p>
+</form>{% endif %}
+<form id="own-words" class="words-form" method="post" action="{{ url_for('own_words', job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}">
+<label for="own-words-input">Names Robin should hear</label><input id="own-words-input" name="words" maxlength="300" autocomplete="off" value="{{ (pack.own_words or [])|join(', ') }}" placeholder="For example, Jest, Svelte">
+<p class="hint">Tools and names you say in this job's interviews: one word each, 3 letters or more. Use commas. Up to 16.</p><button class="light">Save words</button></form>
+<h2>Interview reports</h2>
+<p>{% if not pack.online %}Web search was off.{% elif pack.limited %}Some sites did not return usable results.{% else %}Web search finished.{% endif %} Prepared {{ pack.checked }}.{% if stale and pack.online %} Update questions to check again today.{% endif %}</p>
 {% if pack.reports %}<p>Reports published in the past 12 months. The interview itself may be older.</p>
 {% for r in pack.reports %}<article class="source"><small>{{ r.kind }} · {{ r.place }}</small><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.title }} ↗</a><p>{{ r.note }}</p><small>Published {{ r.published }}{% if r.interview_month %} · Interview in {{ r.interview_month }}{% endif %}<br>{{ r.origin }}</small></article>{% endfor %}
 {% else %}<p><strong>No recent report matched this company and role.</strong> Your practice uses the job details.</p>{% endif %}

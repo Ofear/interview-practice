@@ -45,12 +45,13 @@ class EmployerTests(unittest.TestCase):
         self.assertEqual(self.post(self.candidate, "/interview/answers", revision="0", answer0="I used Python.").status_code, 303)
 
     def test_first_consented_room_prepares_the_mic_even_if_the_speaker_is_off(self):
-        with patch("room_engine.Speech.warm_input") as warm:
+        with patch("room_engine.Speech.warm_input") as warm, patch("room_engine.Speech.warm_output") as voice:
             self.candidate.get("/interview", base_url=BASE)
             warm.assert_not_called()
             self.assertEqual(self.post(self.candidate, "/interview/accept", consent="yes").status_code, 303)
             self.assertEqual(self.candidate.get("/interview", base_url=BASE).status_code, 200)
             warm.assert_called_once()
+            voice.assert_called_once()
 
     def test_avatar_requires_consent_and_speaks_only_the_approved_question(self):
         with self.candidate.session_transaction(base_url=BASE) as state:

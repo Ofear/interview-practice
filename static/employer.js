@@ -2,6 +2,14 @@
 (() => {
   const el = (id) => document.getElementById(id);
   const login = el("code");
+  if (login) {
+    const show = el("show-code");
+    show.addEventListener("change", () => { login.type = show.checked ? "text" : "password"; });
+    window.addEventListener("pageshow", () => {
+      show.checked = false;
+      login.type = "password";
+    });
+  }
   if (login && location.hash) {
     login.value = new URLSearchParams(location.hash.slice(1)).get("invite") || "";
     history.replaceState(null, "", location.pathname);

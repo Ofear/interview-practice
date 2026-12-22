@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from test_plan_samples import use_sample_model
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -86,9 +87,34 @@ class JobWordsTests(unittest.TestCase):
             ("we used a notebook", "We used SQL and a notebook.", ["SQL"]),
         ]:
             self.assertIsNone(fluent_reading(old,[part(new)],terms))
+        self.assertEqual(fluent_reading(
+            "we shipped the bill last month and we did not approve it",
+            [part("We shipped the build last month and we did approve it.")], []),
+            "We shipped the build last month and we did not approve it.")
         quiet = part("Thank you.")
         quiet.no_speech_prob = .9
         self.assertIsNone(fluent_reading("", [quiet], []))
+
+    def test_welcome_requires_matching_audio_and_never_overrides_a_pause(self):
+        import numpy as np
+        reader = JobWordReader()
+        reader.check_enabled = True
+        reader.word_check = Mock()
+        audio = np.ones(12000, dtype="float32")
+        normal = "Hi, good long."
+        reader.word_check.create_stream.return_value.result.text = "Hi, good morning."
+        for line in ["Wait", "No", "Hold on", "Not yet", "Stop", "I can't"]:
+            self.assertEqual(reader.check_welcome(audio, normal, line), normal)
+        for line in ["Good, wait.", "Hi, good stop.", "Good luck.", "I feel good today.", "Not good now.", "Bye."]:
+            self.assertEqual(reader.check_welcome(audio, line, ""), line)
+        reader.word_check.decode_stream.assert_not_called()
+        self.assertEqual(reader.check_welcome(audio, normal, "hi"), "Hi, good morning.")
+        reader.word_check.create_stream.side_effect = [
+            Mock(result=Mock(text="Good evening.")), Mock(result=Mock(text="Good morning."))]
+        self.assertEqual(reader.check_welcome(audio, normal, "hi"), normal)
+
+        reader.word_check.create_stream.side_effect = RuntimeError("unavailable")
+        self.assertEqual(reader.check_welcome(audio, normal, "hi"), normal)
 
     def test_second_reader_changes_only_an_uncertain_word_between_shared_words(self):
         from types import SimpleNamespace
@@ -103,6 +129,9 @@ class JobWordsTests(unittest.TestCase):
         self.assertEqual(check(.55,[]),"Look at a coal on the desk.")
         self.assertEqual(check(.99,[]),original)
         self.assertEqual(check(.55,["coat"]),original)
+        denied = "I did not approve the sale"
+        parts = [SimpleNamespace(words=[SimpleNamespace(word=w, probability=.6) for w in denied.split()])]
+        self.assertEqual(check_uncertain_words(parts, denied, "I did not approach the sale", []), denied)
 
     def test_a_second_reading_only_changes_the_recorded_part_of_a_long_phrase(self):
         from types import SimpleNamespace
@@ -112,6 +141,31 @@ class JobWordsTests(unittest.TestCase):
                                         for i,w in enumerate(text.split())])]
         corrected = check_uncertain_words(parts,text,"please check the coal now",[],(7,12))
         self.assertEqual(corrected,"please check the coat now and later please check the coal now")
+
+    @patch("job_words.pronunciation", side_effect=lambda w: {"conceal": "kənsˈiːl", "can see": "kæn sˈiː"}.get(w, ""))
+    def test_split_word_needs_matching_context_and_low_confidence(self, pronunciation):
+        from types import SimpleNamespace
+        from job_words import check_uncertain_words
+        text = "owner conceal a lot of requests"
+        alternative = "owner can see the log of requests"
+        words = [SimpleNamespace(word=w, probability=.95) for w in text.split()]
+        parts = [SimpleNamespace(words=words)]
+        self.assertEqual(check_uncertain_words(parts, text, alternative, []), text)
+        words[1].probability = .43
+        self.assertEqual(check_uncertain_words(parts, text, alternative, []), "owner can see a log of requests")
+        for name in ("log", "conceal", "can see"):
+            self.assertEqual(check_uncertain_words(parts, text, alternative, [name]), text)
+        self.assertEqual(check_uncertain_words(parts, text, "owner can not the log of requests", []), text)
+
+    def test_weak_neighbours_do_not_replace_a_clear_different_noun(self):
+        from types import SimpleNamespace
+        from job_words import check_uncertain_words
+        for original, other in [("cache", "case"), ("manager", "man")]:
+            text = f"I built a {original} for speed"
+            words = [SimpleNamespace(word=w, probability=.4 if w in ("I", "a") else .97)
+                     for w in text.split()]
+            self.assertEqual(check_uncertain_words([SimpleNamespace(words=words)], text,
+                                                   text.replace(original, other), []), text)
 
     def test_isolated_job_terms_need_an_independent_reading(self):
         from job_words import isolated_term
@@ -213,8 +267,10 @@ class JobWordsTests(unittest.TestCase):
         decoder.PartialResult.assert_not_called()
 
     def test_room_uses_saved_job_and_respects_edits_off_and_invalid_data(self):
+        use_sample_model(self)
         with tempfile.TemporaryDirectory() as directory:
             app = create_app(Path(directory)/"jobs.db", False)
+            app.config["ANSWER_READER"] = False
             client = app.test_client()
             client.get("/")
             with client.session_transaction() as state:

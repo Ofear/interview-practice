@@ -43,7 +43,9 @@ class PracticeRoundTests(unittest.TestCase):
         self.assertIsNotNone(self.room(0).select_one("#mouth"))
 
     def test_each_stage_shows_its_saved_questions_and_identity(self):
-        self.assertEqual(len(set(self.urls)), 3)
+        # The test job is a technical role, so a coding and a design round follow the three usual rounds.
+        self.assertEqual([self.room(i)["data-kind"] for i in range(len(set(self.urls)))],
+                         ["screen", "work", "team", "coding", "design"])
         for index, name in enumerate(("screen", "work", "team")):
             room = self.room(index)
             self.assertEqual(room["data-kind"], name)
@@ -55,14 +57,53 @@ class PracticeRoundTests(unittest.TestCase):
                 ],
             )
         response = self.client.post(
-            self.job + "/rounds", data=dict(token=self.fixture.token, title="Final review", kind="team")
+            self.job + "/rounds", data=dict(token=self.fixture.token, title="Final review", kind="team",
+                plan=self.overview.select_one('#rounds input[name="plan"]')["value"])
         )
         self.assertEqual(response.status_code, 303)
         updated = BeautifulSoup(self.client.get(self.job).data, "html.parser")
-        self.assertEqual([link["href"] for link in updated.select("#rounds a")][:3], self.urls)
-        self.assertEqual(len(updated.select("#rounds a")), 4)
+        self.assertEqual([link["href"] for link in updated.select("#rounds a")][:len(self.urls)], self.urls)
+        self.assertEqual(len(updated.select("#rounds a")), len(self.urls) + 1)
         foreign = self.fixture.add_job("Build mobile apps")
         self.assertEqual(self.client.get(foreign + "/room?" + urlsplit(self.urls[1]).query).status_code, 404)
+
+    def kinds(self, job):
+        page = BeautifulSoup(self.client.get(job).data, "html.parser")
+        return [BeautifulSoup(self.client.get(a["href"]).data, "html.parser").select_one("#room")["data-kind"]
+                for a in page.select("#rounds a")]
+
+    def add_role(self, role):
+        return self.client.post("/jobs", data={"entry": uuid4().hex, "company": "Example", "role": role,
+            "details": "Python", "token": self.fixture.token}).location
+
+    def test_technical_roles_get_coding_and_design_once(self):
+        self.assertEqual(self.kinds(self.job), ["screen", "work", "team", "coding", "design"])
+        self.assertEqual(self.kinds(self.job), ["screen", "work", "team", "coding", "design"])
+        self.assertEqual(self.kinds(self.add_role("Account Manager")), ["screen", "work", "team"])
+        self.fixture.app.config["TECHNICAL_ROUNDS"] = False
+        self.assertEqual(self.kinds(self.add_role("Data Engineer")), ["screen", "work", "team"])
+
+    def test_new_jobs_do_not_all_get_the_same_coding_task(self):
+        titles = set()
+        for entry in ("00000000", "00000001", "00000002"):
+            job = self.client.post("/jobs", data={"entry": entry + "0" * 24, "company": "Example", "role": "Data Engineer",
+                                                  "details": "Python", "token": self.fixture.token}).location
+            page = BeautifulSoup(self.client.get(job).data, "html.parser")
+            titles.add(next(s.text for s in page.select("#rounds summary") if s.text.startswith("4. Coding")))
+        self.assertEqual(len(titles), 3)
+
+    def test_jobs_saved_before_the_change_keep_their_rounds(self):
+        self.fixture.app.config["TECHNICAL_ROUNDS"] = False
+        old_job = self.add_role("Data Engineer")
+        self.fixture.app.config["TECHNICAL_ROUNDS"] = True
+        self.assertEqual(self.kinds(old_job), ["screen", "work", "team"])
+
+    def test_only_software_roles_count_as_technical(self):
+        from technical import TECHNICAL_ROLE
+        for role in ("Forward Deployed Engineer", "Applied AI Engineer", "Data Scientist", "Full Stack Developer", "Solutions Architect"):
+            self.assertTrue(TECHNICAL_ROLE.search(role), role)
+        for role in ("Civil Engineer", "Sales Engineer", "Landscape Architect", "Data Entry Clerk", "Head of AI Sales"):
+            self.assertFalse(TECHNICAL_ROLE.search(role), role)
 
     def test_company_answers_quote_the_post_or_leave_the_question_open(self):
         from job_excerpt import posting_excerpt
@@ -120,6 +161,31 @@ class PracticeRoundTests(unittest.TestCase):
             self.assertEqual(call(999).status_code, 400)
             self.fixture.app.config["WORK_SAMPLES"] = False
             self.assertFalse(call(2).json["open"])
+
+    def test_saved_hint_count_must_match_the_coding_task(self):
+        practical = self.room(1)
+        work = {"index": 0, "prompt": practical["data-final-brief"], "origin": "Robin", "value": "input -> result"}
+        state = {**self.fixture.state, "plan": practical["data-plan"], "phase": "main", "work": {**work, "hints": [1, 3]}}
+        key = self.client.get(practical["data-save"]).headers["X-Create-Key"]
+        create = {"action": "create", "writeId": uuid4().hex, "createKey": key, "state": state}
+        self.assertEqual(self.fixture.post(practical["data-save"], create).status_code, 400)
+        practical = self.room(3)
+        self.assertEqual(practical["data-kind"], "coding")
+        save = practical["data-save"]
+        work = {"index": 0, "prompt": practical["data-final-brief"], "origin": "Robin", "value": "def f(): pass"}
+        for hints, status in ((["2", 3], 400), ([4, 3], 400), ([1], 400), ([0, 10], 400)):
+            state = {**self.fixture.state, "plan": practical["data-plan"], "phase": "main", "work": {**work, "hints": hints}}
+            key = self.client.get(save).headers["X-Create-Key"]
+            create = {"action": "create", "writeId": uuid4().hex, "createKey": key, "state": state}
+            self.assertEqual(self.fixture.post(save, create).status_code, status, hints)
+        # A new coding task has no hint count yet; later saves add it.
+        state = {**self.fixture.state, "plan": practical["data-plan"], "phase": "main", "work": work}
+        create = {"action": "create", "writeId": uuid4().hex, "createKey": self.client.get(save).headers["X-Create-Key"], "state": state}
+        self.assertEqual(self.fixture.post(save, create).status_code, 200)
+        update = {**create, "action": "update", "revision": create["writeId"], "writeId": uuid4().hex,
+                  "state": {**state, "work": {**work, "hints": [2, 3]}}}
+        self.assertEqual(self.fixture.post(save, update).status_code, 200)
+        self.assertEqual(self.client.get(save).json["state"]["work"]["hints"], [2, 3])
 
     def test_round_saves_are_private_independent_and_delete_with_job(self):
         first, practical = self.room(0), self.room(1)

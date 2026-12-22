@@ -47,6 +47,8 @@ class PracticeSession {
     if (!timer) return;
     const seconds = Math.max(0, Math.ceil((this.minutes * 60000 - this.time()) / 1000));
     timer.textContent = this.minutes ? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + " left" : "";
+    const focusTimer = document.getElementById("focus-clock");
+    if (focusTimer) focusTimer.textContent = timer.textContent;
   }
 
   stop() {

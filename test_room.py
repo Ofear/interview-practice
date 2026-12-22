@@ -1,8 +1,10 @@
 import time
 import json
+import os
 import tempfile
 import threading
 import unittest
+from test_plan_samples import use_sample_model
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,6 +18,7 @@ NEEDS_CLIPS = unittest.skipUnless(STOCK_CLIPS, "Build the stock clips with art/m
 
 class InterviewTests(unittest.TestCase):
     def setUp(self):
+        use_sample_model(self)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.app = create_app(Path(self.directory.name) / "jobs.sqlite3", web_enabled=False)
@@ -80,10 +83,12 @@ class InterviewTests(unittest.TestCase):
             self.assertEqual((response.mimetype, response.data), ("audio/wav", b"voice"))
             render.assert_not_called()
 
+    @patch.dict(os.environ, {"INTERVIEW_VOICE": "piper"})
     @NEEDS_CLIPS
     def test_stock_clips_match_the_motion_switch(self):
         from speaking_avatar import FIXED_CLIPS
         headers = {**self.headers, "Accept": "video/webm"}
+        self.app.config["FACE"] = "ampixa"
         for enabled in (False, True):
             self.app.config["NATURAL_MOTION"] = enabled
             root = Path(self.app.static_folder) / "robin"
@@ -92,6 +97,82 @@ class InterviewTests(unittest.TestCase):
             for text, relative in FIXED_CLIPS.items():
                 response = self.client.post("/room/speak", json={"text":text}, headers=headers)
                 self.assertEqual(response.data, (root / relative).read_bytes())
+
+    @patch.dict(os.environ, {"INTERVIEW_VOICE": "piper"})
+    def test_new_face_uses_its_own_stock_clips_and_falls_back(self):
+        from speaking_avatar import FIXED_CLIPS, WELCOME
+        headers = {**self.headers, "Accept": "video/webm"}
+        self.app.config.update(FACE="flashhead", NATURAL_MOTION=True)
+        with tempfile.TemporaryDirectory() as folder:
+            robin = Path(folder) / "robin"
+            for relative in FIXED_CLIPS.values():
+                for kind in ("natural", "flashhead"):
+                    clip = robin / kind / relative
+                    clip.parent.mkdir(parents=True, exist_ok=True)
+                    clip.write_bytes(kind.encode() + b" " + relative.name.encode())
+            (robin / "flashhead" / FIXED_CLIPS[WELCOME]).unlink()
+            (robin / FIXED_CLIPS[WELCOME]).write_bytes(b"original welcome")
+            self.app.static_folder = folder
+            for text, relative in FIXED_CLIPS.items():
+                kind = "natural" if text == WELCOME else "flashhead"
+                response = self.client.post("/room/speak", json={"text": text}, headers=headers)
+                self.assertEqual(response.data, (robin / kind / relative).read_bytes())
+            self.app.config["NATURAL_MOTION"] = False
+            response = self.client.post("/room/speak", json={"text": WELCOME}, headers=headers)
+            self.assertEqual(response.data, b"original welcome")
+
+    def test_kokoro_voice_uses_only_kokoro_stock_clips(self):
+        from speaking_avatar import FIXED_CLIPS, WELCOME
+        headers = {**self.headers, "Accept": "video/webm"}
+        self.app.config.update(FACE="flashhead", NATURAL_MOTION=True)
+        with tempfile.TemporaryDirectory() as folder, patch("speaking_avatar.uses_kokoro", return_value=True), \
+                patch("speaking_avatar.render_face", return_value=b"live face") as render, \
+                patch("room_engine.Speech.speak", return_value=b"kokoro voice") as voice:
+            robin = Path(folder) / "robin"
+            for relative in FIXED_CLIPS.values():
+                for kind in ("natural", "flashhead", "kokoro"):
+                    clip = robin / kind / relative
+                    clip.parent.mkdir(parents=True, exist_ok=True)
+                    clip.write_bytes(kind.encode() + b" " + relative.name.encode())
+            self.app.static_folder = folder
+            for text, relative in FIXED_CLIPS.items():
+                response = self.client.post("/room/speak", json={"text": text}, headers=headers)
+                self.assertEqual(response.data, (robin / "kokoro" / relative).read_bytes())
+            voice.assert_not_called()
+            (robin / "kokoro" / FIXED_CLIPS[WELCOME]).unlink()
+            response = self.client.post("/room/speak", json={"text": WELCOME}, headers=headers)
+            self.assertEqual(response.data, b"live face")
+            self.app.config["FACE"] = "ampixa"
+            response = self.client.post("/room/speak", json={"text": list(FIXED_CLIPS)[1]}, headers=headers)
+            self.assertEqual(response.data, b"live face")
+            self.assertEqual(render.call_count, 2)
+
+    def test_face_wait_grows_with_the_voice(self):
+        import io, wave
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as sound:
+            sound.setnchannels(1)
+            sound.setsampwidth(2)
+            sound.setframerate(22050)
+            sound.writeframes(bytes(2 * 22050 * 30))
+        headers = {**self.headers, "Accept": "video/webm"}
+        with patch("room_engine.Speech.speak", return_value=buffer.getvalue()), patch("speaking_avatar.LocalConnection") as factory:
+            factory.return_value.getresponse.return_value.status = 503
+            self.client.post("/room/speak", json={"text": "A long new question?"}, headers=headers)
+        self.assertAlmostEqual(factory.call_args.kwargs["timeout"], 75, places=1)
+
+    def test_face_service_must_match_the_face_switch(self):
+        from speaking_avatar import render_face
+        logger = Mock()
+        with patch("speaking_avatar.LocalConnection") as factory:
+            reply = factory.return_value.getresponse.return_value
+            reply.status, reply.read.return_value = 200, b"video"
+            reply.getheader.side_effect = lambda name, default=None: default
+            self.assertEqual(render_face(b"wav", logger, face="flashhead"), b"")
+            self.assertEqual(render_face(b"wav", logger, face="ampixa"), b"video")
+            reply.getheader.side_effect = lambda name, default=None: "flashhead"
+            self.assertEqual(render_face(b"wav", logger, face="flashhead"), b"video")
+            self.assertEqual(render_face(b"wav", logger, face="ampixa"), b"")
 
     @NEEDS_CLIPS
     def test_avatar_video_and_audio_clients(self):
@@ -113,6 +194,7 @@ class InterviewTests(unittest.TestCase):
         with patch("room_engine.Speech.speak", return_value=b"exact wav") as voice, patch("speaking_avatar.LocalConnection") as factory:
             connection = factory.return_value
             connection.getresponse.return_value.status = 200
+            connection.getresponse.return_value.getheader.return_value = "flashhead"
             connection.getresponse.return_value.read.return_value = b"generated video"
             result = self.client.post("/room/speak", json={"text": text}, headers=headers)
             self.assertEqual((result.mimetype, result.data), ("video/webm", b"generated video"))
@@ -160,6 +242,14 @@ class InterviewTests(unittest.TestCase):
                          [(0, 3), (250, 1), (500, 2), (750, 0)])
         self.assertEqual(add_mouth_cues(original, None, 16000), original)
 
+    def test_final_lip_contact_survives_trailing_silence(self):
+        from types import SimpleNamespace
+        from mouth_cues import add_mouth_cues
+        for sound in ("b", "p", "m", "t", "a"):
+            phones = [SimpleNamespace(phoneme=s, num_samples=800) for s in ("a", sound, ".", "_", "$")]
+            data = add_mouth_cues(b"RIFF" + bytes(4) + b"WAVE", phones, 16000)
+            self.assertEqual(b"rbcl" in data, sound in ("b", "p", "m"))
+
     def test_jaw_cues_keep_small_consonants_and_open_vowels_separate(self):
         import struct
         from types import SimpleNamespace
@@ -203,6 +293,11 @@ class InterviewTests(unittest.TestCase):
         self.assertEqual(list(struct.iter_unpack("<IBBB",data[start:start+size])),
                          [(0,2,22,42), (100,2,48,96), (200,2,22,96), (300,2,22,42), (400,3,0,0)])
 
+    def test_thinking_sign_follows_the_progress_switch(self):
+        self.assertIn(b'class="robin-thinking"', self.client.get(self.job + "/room").data)
+        self.app.config["PROGRESS"] = False
+        self.assertNotIn(b'class="robin-thinking"', self.client.get(self.job + "/room").data)
+
     def test_saved_room_selects_matching_portrait_sheet(self):
         for enabled, film in [(True, "speech"), (False, "robin")]:
             self.app.config["NATURAL_MOTION"] = enabled
@@ -239,8 +334,15 @@ class InterviewTests(unittest.TestCase):
         h = {**self.headers, "Origin":"https://example.net"}
         self.assertEqual(self.client.post("/room/speak", headers=h, json={"text":"Hi"}).status_code, 403)
 
+    def test_room_page_links_the_turn_check_only_when_on(self):
+        with patch("room.TurnEnd.ready", return_value=True):
+            self.assertIn(b'data-turn-end="/room/turn-end"', self.client.get(self.job + "/room").data)
+            self.app.config["TURN_END"] = False
+            self.assertNotIn(b"data-turn-end", self.client.get(self.job + "/room").data)
+
     @patch("room.Speech.hear", side_effect=OSError("missing model"))
     def test_missing_recognizer_allows_typed_input(self, _mock):
+        self.app.config["ANSWER_READER"] = False
         r = self.client.post("/room/hear", headers=self.headers, data=b"00", content_type="application/octet-stream")
         self.assertEqual(r.status_code, 503)
         self.assertIn("type", r.json["error"])
@@ -300,7 +402,9 @@ class InterviewTests(unittest.TestCase):
         speech = Speech()
         reader = Mock(model=None)
         entered, release, done = threading.Event(), threading.Event(), threading.Event()
+        workers = []
         def load_decoder():
+            workers.append(threading.current_thread())
             entered.set()
             release.wait(2)
             speech.model = object()
@@ -317,6 +421,7 @@ class InterviewTests(unittest.TestCase):
             speech.warm_input(reader)
             load.assert_called_once()
             reader.warm.assert_called_once()
+            self.assertFalse(workers[0].daemon)
 
     def test_cold_and_busy_models_stay_off_the_fast_path(self):
         coach = LocalCoach()

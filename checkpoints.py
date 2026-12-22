@@ -5,6 +5,7 @@ import secrets
 import time
 
 from interview_rounds import exercise_for
+import technical
 from question_plan import plan_id
 
 from flask import Blueprint, abort, current_app, jsonify, request
@@ -24,6 +25,17 @@ def init_checkpoints(conn):
 
 def short_text(value, limit=4000):
     return isinstance(value, str) and len(value) <= limit
+
+
+def hint_total(pack):
+    task = technical.task_for(pack) if pack.get("stage", {}).get("kind") == "coding" else None
+    return len(task["hints"]) if task else 0
+
+
+def valid_hints(value, total):
+    """[hints used, hints in the task] from the coding panel. Other rounds have no hints."""
+    return (isinstance(value, list) and len(value) == 2 and all(type(n) is int for n in value)
+            and 0 <= value[0] <= value[1] == total)
 
 
 def valid_comparison(value):
@@ -56,11 +68,16 @@ def valid_snapshot(state, count):
             and short_text(row.get("prompt", ""), 1200) and short_text(row.get("you")) and short_text(row.get("robin"), 1200) and short_text(row.get("origin"), 100)
             for row in exchanges):
         return False
+    starts = state.get("phaseStarts", [])
+    if not isinstance(starts, list) or len(starts) > count + 1 or not all(
+            start is None or (type(start) is int and 0 <= start <= 86400000) for start in starts):
+        return False
     entries = state.get("entries")
     baseline = state.get("baseline")
     if not isinstance(baseline, list) or len(baseline) > count or not all(short_text(v) for v in baseline):
         return False
-    if not short_text(state.get("background"), 2000) or not short_text(state.get("termsText"), 300):
+    if not short_text(state.get("background"), 2000) or not short_text(state.get("termsText"), 300) \
+            or not short_text(state.get("ownWordsText", ""), 300):
         return False
     if not isinstance(entries, list) or len(entries) > count:
         return False
@@ -71,7 +88,7 @@ def valid_snapshot(state, count):
         return False
     if phase == "follow" and index + 1 != len(entries):
         return False
-    for entry in entries:
+    for number, entry in enumerate(entries):
         if isinstance(entry, dict) and entry.get("skipped") is True:
             entry.clear()
             entry["skipped"] = True
@@ -88,7 +105,11 @@ def valid_snapshot(state, count):
             note = entry["note"]
             if not isinstance(note, dict) or not short_text(note.get("source", ""), 100) or not short_text(note.get("note"), 620) or not short_text(note.get("quote"), 320):
                 return False
-            if not any(note["quote"] in a for a in (entry["answer"], entry.get("reply", ""), extra.get("answer", ""))):
+            quotes = [entry["answer"], entry.get("reply", ""), extra.get("answer", "")]
+            work = state.get("work")
+            if isinstance(work, dict) and work.get("index") == number:
+                quotes.extend([work.get("value", ""), work.get("reply", "")])
+            if not any(isinstance(text, str) and note["quote"] in text for text in quotes):
                 return False
         retries = entry.get("retries")
         if not isinstance(retries, list) or not all(isinstance(r, dict) and short_text(r.get("answer"))
@@ -120,11 +141,12 @@ def checkpoint_routes(db, open_job):
     def checkpoint(job_id):
         if not current_app.config["ROOM_ENABLED"] or not current_app.config["TIMED_ENABLED"]:
             abort(404)
+        conn = db()
+        conn.execute("BEGIN IMMEDIATE")
         job, pack = open_job(job_id)
         stage = pack.get("stage")
         key = stage["id"] if stage else job_id
         store, slots = ("round_checkpoints", "round_slots") if stage else ("checkpoints", "practice_slots")
-        conn = db()
         with conn:
             conn.execute(f"DELETE FROM {store} WHERE expires<=?", (int(time.time()),))
             if not conn.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
@@ -171,11 +193,18 @@ def checkpoint_routes(db, open_job):
             if type(state.get("index")) is not int or not 0 <= state["index"] <= len(pack["questions"]):
                 abort(400)
             work=state.get("work")
-            if work is not None and (not isinstance(work,dict) or not stage or stage["kind"]!="work"
+            if work is not None and (not isinstance(work,dict) or not stage or stage["kind"] not in ("work","coding","design")
                     or type(work.get("index")) is not int or not 0<=work["index"]<len(pack["questions"])
-                    or work.get("prompt")!=exercise_for(job) or work.get("origin") not in ("Robin","Round plan")
+                    or work.get("prompt")!=exercise_for(pack) or work.get("origin") not in ("Robin","Round plan")
                     or not short_text(work.get("value"),8000) or not short_text(work.get("draft",""),8000) or not short_text(work.get("follow",""),250)
-                    or not short_text(work.get("reply",""),2000)):
+                    or not short_text(work.get("reply",""),2000)
+                    or work.get("language","python") not in ("python","javascript")
+                    or work.get("draftLanguage","python") not in ("python","javascript")
+                    or not short_text(work.get("check",""),600)
+                    or not valid_hints(work.get("hints",[0,hint_total(pack)]), hint_total(pack))
+                    or not isinstance(work.get("earlierReplies",[]),list)
+                    or not all(isinstance(row,dict) and short_text(row.get("question"),250)
+                               and short_text(row.get("reply"),2000) for row in work.get("earlierReplies",[]))):
                 abort(400)
             if not valid_snapshot(state, len(pack["questions"])):
                 abort(400)

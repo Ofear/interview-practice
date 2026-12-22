@@ -1,10 +1,7 @@
 """One job can have several independent practice sessions."""
 
 import json
-import re
 import secrets
-
-from question_plan import job_focus
 
 KINDS = {"screen": "First conversation", "work": "Work sample", "team": "Team interview"}
 SKILLS = {
@@ -14,18 +11,9 @@ SKILLS = {
 }
 
 
-FRESH_PROMPTS = {
-    "discovery": "A user says the change missed their main problem. What would you ask them to show you?",
-    "ownership": "Think of a different project. Which decision was yours and what happened?",
-    "result": "A small trial looks good. How would you find out whether the improvement lasts?",
-    "choice": "Your first option is no longer available. What else would you try, and why?",
-    "recovery": "A change worked in a trial but fails for one team. What will you check first?",
-}
-
-
 def fresh_question(question):
-    skill = question.get("skill")
-    return {"skill": skill, "text": FRESH_PROMPTS.get(skill, "Give a different example. How would you check the result?")}
+    text = question.get("fresh", "")
+    return {"skill": question.get("skill"), "text": text if text != question["text"] else ""}
 
 
 def init_rounds(db):
@@ -41,7 +29,10 @@ def init_rounds(db):
 
 
 def practice_questions(questions, kind, previous=()):
-    # Later rounds prefer questions that have had less practice.
+    assigned = [q for q in questions if q.get("round") == kind]
+    if assigned:
+        return assigned
+    # Older saved jobs have no round labels.
     counts = {}
     for question in previous:
         counts[question["text"]] = counts.get(question["text"], 0) + 1
@@ -84,15 +75,22 @@ def ensure_rounds(db, job, questions):
         add_round(db, job, questions, number, kind, title)
 
 
-def exercise_for(job):
-    role = job["role"]
-    work = job_focus(role, job["details"]).replace(". · ", ". ").rstrip(".")
-    if re.search(r"engineer|developer|programmer|automation|data scientist|architect", role, re.I):
-        return (
-            f"Design a small solution for this part of the {role} job: {work}. "
-            "Write steps or pseudocode. Show one sample input, the result you expect, and a case that could fail."
-        )
-    return (
-        f"Prepare a short work sample for this part of the {role} job: {work}. "
-        "Write what you would deliver, the first three steps and how you would check the result."
-    )
+def exercise_for(pack):
+    questions = pack["questions"]
+    return next((q["exercise"] for q in questions if q.get("exercise")),
+                pack.get("saved_exercise") or "")
+
+
+def replace_rounds(db, job_id, questions):
+    ensure_rounds(db, job_id, questions)
+    for number, kind in enumerate(KINDS, 1):
+        rows = practice_questions(questions, kind)
+        db.execute("UPDATE practice_rounds SET questions=? WHERE job=? AND position=?",
+                   (json.dumps(rows), job_id, number))
+
+
+def has_saved_answers(db, job_id, now):
+    return bool(db.execute("""
+        SELECT 1 FROM checkpoints WHERE job=? AND expires>?
+        UNION ALL SELECT 1 FROM round_checkpoints c JOIN practice_rounds r ON c.job=r.id
+            WHERE r.job=? AND c.expires>? LIMIT 1""", (job_id, now, job_id, now)).fetchone())

@@ -11,26 +11,66 @@
   const call = new CallControls(room, media, {mic: () => mic(), cancelMic: cancelInput,
     listen: listenIfReady, onMute: muted => { controls(); notice(muted ? "Your mic is muted. You can type." : ""); }, end: () => report(), pause: el("pause") ? pauseRoom : undefined});
   let work = null, companyNotes = "", ownsSave = false;
+  const replyEditors = new WeakMap();
   const pad = new WorkPanel(text => {
     if (!work) return;
     delete work.draft;
-    if (text!==work.value) {
-      work.value=text;
-      const quote=text.split(/\r?\n/)[0].slice(0,100);
-      work.follow='You wrote “'+quote+'”. How would you check this part?';
-      work.reply="";
+    delete work.draftLanguage;
+    const changed = text !== work.value;
+    if (changed) {
+      if (work.reply) {
+        work.earlierReplies ??= [];
+        work.earlierReplies.push({question:work.follow, reply:work.reply});
+        work.reply = "";
+      }
+      work.value = text;
+      work.follow = "";
     }
+    panel.save(work);
     showWorkQuestion();
-    session.save();
-    if (phase==="report") renderReport();
-    notice("Solution added. Robin has a question about your work.");
+    saveWorkChange(!changed);
+    if (changed || !work.follow) askAboutWork(work, text);
   }, async text => {
     if (!work) return "This question has ended.";
     work.draft=text;
+    panel.saveDraft(work);
     if (!session.saving) return "Draft kept in this tab. Saving was off at the start.";
     await session.save();
     return session.saving ? "Private draft saved. Only a confirmed solution enters your report." : "Draft kept in this tab. Check your connection before leaving.";
   });
+  const panel = solutionPanel(room, media, pad);
+  room.addEventListener("work-hint", () => session.save());
+  function saveWorkChange(review = true) {
+    if (entries[work.index]) delete entries[work.index].note;
+    session.save();
+    if (phase === "report") {
+      reviewing = 0;
+      renderReport();
+      if (review && room.dataset.dialogue) reviewDiscussion(generation);
+    }
+  }
+  async function askAboutWork(target, solution) {
+    try {
+      const response = await media.post(room.dataset.workCheck, {plan:room.dataset.plan, solution});
+      const data = await response.json();
+      if (target !== work || solution !== target.value) return;
+      work.follow = data.question;
+      const last = work.earlierReplies?.at(-1);
+      if (last?.question === work.follow) work.reply = work.earlierReplies.pop().reply;
+      showWorkQuestion();
+      saveWorkChange();
+      notice("Solution added. Robin has a question about your work.");
+    } catch {
+      if (target === work && target.value === solution)
+        notice("Your solution is here. Use it again to retry the question.");
+    }
+  }
+  function saveWorkReply(text) {
+    work.reply = text.trim();
+    replyEditors.delete(work);
+    saveWorkChange();
+    notice("Your work-sample answer is in your report.");
+  }
   function showWorkQuestion() {
     const visible=work?.follow && ["main","follow"].includes(phase);
     el("work-discussion").hidden=!visible;
@@ -41,9 +81,7 @@
   }
   el("hear-work").onclick=()=>{if(micState==="off" && !waiting) media.speak(work.follow,{text:work.follow},false);};
   el("save-work-reply").onclick=()=>{
-    work.reply=el("work-reply").value.trim();
-    session.save();
-    notice("Your work-sample answer is in your report.");
+    saveWorkReply(el("work-reply").value);
   };
   let clipUrl = null;
   function clearClip() {
@@ -66,10 +104,14 @@
   el("keep-clip").onchange = () => { if (!el("keep-clip").checked) clearClip(); };
   let fixing = null;
   const entries = [];
+  const phasesOn = room.dataset.phases === "1" && questions.some(q => q.phase);
+  const designTopics = JSON.parse(el("technical-data").textContent)?.topics || [];
+  let phaseStarts = [];
   let exchanges = [];
   let pendingWords = "";
   let answerParts = [];
   let reviewing = 0;
+  let reviewNumber = 0;
   let phase = "setup";
   let index = 0;
   let generation = 0;
@@ -87,7 +129,7 @@
   let paused = false;
   let saveMessage = "";
   const pending = new Map();
-  const session = new PracticeSession(room, snapshot, () => { report(); notice("Your practice time is up."); },
+  const session = new PracticeSession(room, snapshot, finishTimedPractice,
     (text, canRetry) => {
       saveMessage = text;
       el("save-leave").hidden = true;
@@ -95,18 +137,40 @@
       notice(text);
     });
 
+  let finishingVoice = false;
+  let finishTimer;
+  function finishTimedPractice() {
+    // Stop the microphone at the deadline. Finish reading the sound already captured.
+    if (call.handsFree && !call.muted && ["main", "follow"].includes(phase) &&
+        (micState === "reading" || (micState === "on" && media.recording?.started))) {
+      finishingVoice = true;
+      room.inert = true;
+      notice("Time is up. Checking your last words…");
+      finishTimer = setTimeout(() => {
+        report();
+        notice("Time is up. Robin could not read the last recording in time.");
+      }, 10000);
+      if (micState === "on") mic();
+      return;
+    }
+    report();
+    notice("Your practice time is up.");
+  }
+
   function snapshot() {
     // A confirmed main answer can be saved before the model finishes its follow-up.
     const safePhase = ["retry","transfer"].includes(phase) ? "report" : phase === "main" && entries[index] ? "follow" : phase;
-    return structuredClone({plan: room.dataset.plan, phase: safePhase, index, entries, baseline, minutes: session.minutes,
+    return structuredClone({plan: room.dataset.plan, phase: safePhase, index, entries, phaseStarts, baseline, minutes: session.minutes,
       elapsed: session.time(), background, work, companyNotes, exchanges, pendingWords, spokenDraft: Boolean(pendingWords && spokenDraft), answerParts, handsFree:call.handsFree,
-      longPauses:Boolean(el("long-pauses")?.checked), style:el("practice-mode").value, termsText: el("terms").value});
+      longPauses:Boolean(el("long-pauses")?.checked), style:el("practice-mode").value, termsText: el("terms").value,
+      ownWordsText: el("terms").dataset.ownWords || ""});
   }
 
   function pauseRoom() {
-    if (paused || phase === "report" || phase === "setup" || phase === "retry") return;
+    if (finishingVoice || paused || phase === "report" || phase === "setup" || phase === "retry") return;
     paused = true;
     media.clearPrepared();
+    focusOnRobin(false);
     call.state(false); pad.close(); el("clip-player").pause();
     el("company-notes").hidden=true;
     if (phase === "main" && entries[index]) phase = "follow";
@@ -116,6 +180,7 @@
     media.closeCamera();
     micState = "off";
     waiting = false;
+    room.dataset.thinking = "0";
     session.stop();
     session.save();
     el("break").hidden = false;
@@ -201,9 +266,14 @@
     }
   }
 
-  function cancelInput() {
+  function cancelInput(keepStream = false) {
+    if (finishingVoice) {
+      report();
+      notice("Time is up. The microphone stopped before Robin could read the last words.");
+      return;
+    }
     micAttempt++;
-    media.cancelMic();
+    media.cancelMic(false, keepStream);
     micState = "off";
     controls();
   }
@@ -211,8 +281,38 @@
     if (!paused && !waiting && micState === "off" && ["hello","main","follow","retry","transfer"].includes(phase))
       mic();
   }
+  const heard = el("last-spoken");
+  const showWords = el("show-words");
+  function expandWords(open) {
+    heard.classList.toggle("expanded", open);
+    showWords.setAttribute("aria-expanded", String(open));
+    showWords.textContent = open ? "Show less" : "Show full answer";
+  }
+  showWords.onclick = () => expandWords(!heard.classList.contains("expanded"));
+  function checkHeight() {
+    showWords.hidden = heard.hidden || (!heard.classList.contains("expanded") && heard.scrollHeight <= heard.clientHeight);
+  }
+  new MutationObserver(() => {
+    expandWords(false);
+    heard.scrollTop = 0;
+    checkHeight();
+  }).observe(heard, {childList:true, attributes:true, attributeFilter:["hidden"]});
+  new ResizeObserver(checkHeight).observe(heard);
+
+  const focusView = el("focus-view");
+  function focusOnRobin(active) {
+    room.classList.toggle("focus-view", active);
+    focusView.setAttribute("aria-pressed", String(active));
+    focusView.textContent = active ? "Standard view" : "Focus on Robin";
+  }
+  focusView.onclick = () => focusOnRobin(!room.classList.contains("focus-view"));
+  room.addEventListener("work-open", () => focusOnRobin(false));
+
   function controls() {
+    room.dataset.thinking = waiting || micState === "reading" ? "1" : "0";
     const talking = call.handsFree && !call.muted;
+    focusView.hidden = !talking || !call.active;
+    if (focusView.hidden) focusOnRobin(false);
     el("room-answer").hidden = el("answer-label").hidden = talking;
     el("word-buttons").hidden = el("send").hidden = talking;
     el("mic").hidden = call.handsFree;
@@ -232,12 +332,31 @@
       const punctuation = token.endsWith(".") ? "." : "";
       const word = punctuation ? token.slice(0, -1) : token;
       const term = pronunciations.find(t => t.word.toLowerCase() === word.toLowerCase());
-      return term ? term.spoken + punctuation : token;
+      return term && term.spoken !== term.word ? term.spoken + punctuation : token;
     });
   }
 
+  let leadIn = "";
+  const closingLine = "That was the last question. Thank you for your time. Your report is on the screen.";
   function sayPrompt() {
-    media.speak(spokenPrompt(prompt, terms));
+    const question = spokenPrompt(prompt, terms);
+    const lead = leadIn;
+    leadIn = "";
+    call.caption(lead || prompt);
+    if (!lead) return media.speak(question);
+    media.speak(lead, undefined, false, () => {
+      call.caption(prompt);
+      media.speak(question);
+    });
+  }
+
+  function askNextOrFinish(lead) {
+    if (index < questions.length) {
+      leadIn = lead || "";
+      return mainQuestion();
+    }
+    report();
+    media.speak(closingLine, undefined, false, () => media.status("Ready"));
   }
 
   function prepareNextQuestion() {
@@ -262,7 +381,7 @@
     el("dock-pause").hidden=!el("pause") || !["main","follow","hello"].includes(phase);
     if (room.dataset.tools==="0") el("device-check").hidden=true;
     el("company-notes").hidden = !["main", "follow", "report"].includes(phase);
-    if (!work || work.index !== index || !["main","follow"].includes(phase)) {
+    if (!work || (work.index !== index && !isWorkPhase(index)) || !["main","follow"].includes(phase)) {
       pad.close();
       el("open-work").hidden=true;
     }
@@ -289,6 +408,10 @@
     }
     el("open-question").hidden = true;
     el("progress").textContent = progress;
+    const meter = el("question-progress");
+    meter.hidden = !["main", "follow"].includes(phase);
+    meter.max = questions.length;
+    meter.value = index + 1;
     el("prompt").textContent = question;
     el("credit").replaceChildren();
     if (credit) showCredit(el("credit"), credit);
@@ -300,22 +423,97 @@
     if (el("skip")) el("skip").hidden = !["main", "follow"].includes(phase);
     el("send").textContent = phase === "hello" ? "Start questions" : "Use these words";
     el("end").textContent = phase === "retry" ? "Back to report" : "Finish early";
-    el("prompt").focus({preventScroll:true});
+    if (el("work-panel").hidden) el("prompt").focus({preventScroll:true});
     sayPrompt();
     if (call.handsFree && room.dataset.dialogue && ["main","follow"].includes(next)) preloadWords("");
     if (!["retry","transfer"].includes(phase)) session.save();
   }
 
+  const WORK_PHASES = ["code", "high_level"];
+  function isWorkPhase(number) {
+    return phasesOn && WORK_PHASES.includes(questions[number]?.phase?.key);
+  }
+
+  function showPhase(q) {
+    drawPhaseClock();
+    if (work && isWorkPhase(index)) pad.show();
+  }
+
+  let stripIndex = -1;
+  function drawPhaseStrip() {
+    stripIndex = index;
+    el("phase-strip").replaceChildren(...questions.filter(q => q.phase).map((q, i) => {
+      const step = element("li", q.phase.name + " · " + q.phase.minutes + " min", i < index ? "done" : i === index ? "current" : "");
+      step.style.flexGrow = q.phase.minutes;
+      return step;
+    }));
+  }
+
+  function drawPhaseClock() {
+    const q = questions[index];
+    const shown = phasesOn && q?.phase && ["main", "follow"].includes(phase) && phaseStarts[index] != null;
+    el("phase-timer").hidden = !shown;
+    if (!shown) return;
+    if (stripIndex !== index) drawPhaseStrip();
+    const clock = phaseClock(q.phase, session.time() - phaseStarts[index]);
+    el("phase-clock").textContent = clock.text;
+    el("phase-timer").classList.toggle("over", clock.over);
+  }
+  if (phasesOn) setInterval(drawPhaseClock, 1000);
+
+  function phaseAnswers(entry, number) {
+    const talk = exchanges.filter(row => row.index === number && row.phase !== "hello").map(row => row.you);
+    return [...talk, entry.answer, entry.reply, entry.extra?.answer, entry.retries?.at(-1)?.answer];
+  }
+
+  function renderPhaseScores() {
+    const area = el("phase-scores");
+    const times = phaseTimes(phaseStarts, session.time());
+    area.replaceChildren(element("h3", "Phase scores"),
+      element("p", "Each phase is scored 1 to 4 on what interviewers look for. The proof comes from your own words, board, code and tests.", "hint"),
+      element("p", room.dataset.kind === "coding" ? "Time shares split the 35 coding minutes of a 45-minute round. Companies do not publish this split." :
+        "Time shares follow a common 45-minute system design plan.", "hint"));
+    for (const [i, question] of questions.entries()) {
+      const {phase: step} = question;
+      if (!step) continue;
+      const entry = entries[i];
+      const row = element("section", "", "phase-score");
+      const share = clockText(step.minutes * 60000);
+      const used = times[i] == null ? "not reached" : clockText(times[i]) + " used of " + share;
+      row.append(element("h4", step.number + ". " + step.name + " · " + step.area));
+      if (!entry || entry.skipped) {
+        row.append(element("p", (entry ? "Skipped" : "Not answered") + " · " + used));
+        area.append(row);
+        continue;
+      }
+      const result = phaseScore(step, phaseAnswers(entry, i), work, designTopics);
+      row.append(element("p", result.score + " of 4 · " + result.name + " · " + used, "phase-result"));
+      const list = element("ul", "");
+      for (const signal of result.signals) {
+        list.append(element("li", signal.proof ? "✓ " + signal.label + ": “" + signal.proof.quote + "” (" + signal.proof.from + ")" :
+          "Not shown: " + signal.label, signal.proof ? "met" : "missing"));
+      }
+      row.append(list);
+      if (result.note) row.append(element("p", result.note, "hint"));
+      area.append(row);
+    }
+    area.hidden = false;
+  }
+
   function mainQuestion() {
     const q = questions[index];
     let progress = "Question " + (index + 1) + " of " + questions.length;
-    if (session.minutes) {
+    if (session.minutes && !(phasesOn && q.phase)) {
       const remaining = Math.max(0, session.minutes * 60000 - session.time());
       const share = Math.round(remaining / (questions.length - index) / 60000);
       progress += share > 0 ? " · About " + share + (share === 1 ? " minute" : " minutes") + " for this topic" : " · Less than a minute for this topic";
     }
+    if (phasesOn && q.phase) phaseStarts[index] ??= session.time();
     ask("main", q.text, progress, q);
-    if (!work && room.dataset.samples==="1" && room.dataset.kind === "work") {
+    if (phasesOn && q.phase) showPhase(q);
+    if (!work && room.dataset.finalBrief && room.dataset.samples==="1" && ["coding","design"].includes(room.dataset.kind))
+      addWork(index, room.dataset.finalBrief, "Round plan");
+    if (!work && room.dataset.finalBrief && room.dataset.samples==="1" && room.dataset.kind === "work") {
       if (index === questions.length-1) addWork(index, room.dataset.finalBrief, "Round plan");
       else offerWork(generation,index);
     }
@@ -326,7 +524,8 @@
   }
   function addWork(number, brief, origin) {
     work = {index:number, prompt:brief, value:"", origin};
-    pad.offer(brief, "", !(call.handsFree && micState !== "off"), undefined, workCredit(origin));
+    pad.offer(brief, "", true, undefined, workCredit(origin));
+    panel.load(work);
     session.save();
   }
 
@@ -340,9 +539,17 @@
 
   }
 
+  function clearDeadline() {
+    clearTimeout(finishTimer);
+    finishingVoice = false;
+    room.inert = false;
+  }
+
   function report() {
+    clearDeadline();
     media.clearPrepared();
     session.stop();
+    if (phasesOn && phaseStarts.length) phaseStarts[questions.length] ??= session.time();
     changePhase("report");
     recoverComparisons();
     renderReport();
@@ -354,7 +561,8 @@
   }
 
   async function reviewDiscussion(version) {
-    const batch = ++reviewing;
+    const batch = ++reviewNumber;
+    reviewing = batch;
     const status = el("review-status");
     el("download").disabled = true;
     status.textContent = "Robin is checking your answers on this computer.";
@@ -363,7 +571,9 @@
       if (version !== generation || phase !== "report" || batch !== reviewing) return;
       try {
         const answers = [entry.answer, entry.reply || "", entry.extra?.answer || ""];
-        const response = await media.post(room.dataset.dialogue, {plan:room.dataset.plan, index:number, review:true, answers});
+        const sample = (work?.index === number || isWorkPhase(number)) && work?.value ? {solution:work.value, reply:work.reply || ""} : undefined;
+        const response = await media.post(room.dataset.dialogue, {plan:room.dataset.plan, index:number, review:true, answers, work:sample});
+        if (sample) answers.push(sample.solution, sample.reply);
         const {note} = await response.json();
         if (version !== generation || phase !== "report" || batch !== reviewing) return;
         if (entries[number] === entry && note && answers.some(answer => answer.includes(note.quote))) {
@@ -373,19 +583,25 @@
         }
       } catch { break; }
     }
-    if (version === generation && batch === reviewing) reviewing = 0;
+    if (version !== generation || phase !== "report" || batch !== reviewing) return;
+    reviewing = 0;
     renderReport();
-    if (version === generation) status.textContent = entries.some(e => !e.skipped && !e.note) ?
+    status.textContent = entries.some(e => !e.skipped && !e.note) ?
       "Some answers have no AI note with a checked quote. You can read their answer guides below." : "";
   }
 
   function nextTip(entry) {
     const latest = entry.retries.findLast(attempt => attempt.comparison)?.comparison ?? entry.comparison;
-    return latest?.work[0]?.label || entry.note?.note || entry.tip;
+    const note = entry.note?.note || "";
+    const nextStep = note.includes(" Try ") ? note.slice(note.lastIndexOf(" Try ") + 1) : "";
+    return latest?.work[0]?.label || nextStep || entry.tip;
   }
 
   function renderReport() {
+    if (phasesOn) renderPhaseScores();
     const answered = entries.filter(entry => !entry.skipped);
+    el("answered-count").max = questions.length || 1;
+    el("answered-count").value = answered.length;
     el("repeat").hidden = !answered.length;
     media.closeCamera();
     el("coverage").textContent = answered.length + " of " + questions.length + " job questions answered. " +
@@ -393,6 +609,7 @@
     const area = el("entries");
     area.replaceChildren();
     const priorities = el("priorities");
+    const editingReply = work && replyEditors.get(work)?.field === document.activeElement;
     priorities.replaceChildren();
     if (pendingWords || answerParts.length) {
       const pending = element("details", "");
@@ -405,6 +622,15 @@
       const list = element("ul", "");
       for (const tip of [...new Set(answered.map(nextTip))].slice(0, 2)) list.append(element("li", tip));
       priorities.append(list);
+    }
+    const unanswered = questions.filter((question, i) => !entries[i] || entries[i].skipped);
+    if (unanswered.length) {
+      const remaining = element("details", "");
+      remaining.append(element("summary", "Questions left to practise (" + unanswered.length + ")"));
+      const list = element("ul", "");
+      for (const question of unanswered) list.append(element("li", question.text));
+      remaining.append(list);
+      priorities.append(remaining);
     }
     for (const entry of entries) {
       const card = element("article", "", "review-turn");
@@ -425,7 +651,7 @@
         if (item.quote && entry.answer.includes(item.quote)) card.append(element("strong",item.label),element("blockquote",item.quote));
       }
       if (entry.quote) card.append(element("small", "Detail used for the follow-up"), element("blockquote", entry.quote));
-      if (entry.tip !== entry.follow) card.append(element("small", "Tip after your first answer"), element("p", entry.tip));
+      if (entry.tip && entry.tip !== entry.follow && entry.tip !== entry.question.guide) card.append(element("small", "Tip after your first answer"), element("p", entry.tip));
       if (entry.question.guide) {
         card.append(element("small", entry.question.guide_url ? "Answer guide" : "One way to answer"), element("p", entry.question.guide));
         if (entry.question.guide_url) {
@@ -453,7 +679,7 @@
         card.append(element("p", entry.extra.prompt), element("small", entry.extra.origin),
           element("blockquote", entry.extra.answer || "This follow-up is still open."));
       }
-      if (entry.closingTip) card.append(element("small","Answer guide"),element("p",entry.closingTip));
+      if (entry.closingTip && entry.closingTip !== entry.question.guide && entry.closingTip !== entry.tip) card.append(element("small","Answer guide"),element("p",entry.closingTip));
       const number = entries.indexOf(entry);
       if (baseline[number]) {
         card.append(element("small", "Last practice"), element("blockquote", baseline[number]));
@@ -478,7 +704,8 @@
         ask("transfer",freshPrompts[number],
           "Fresh question · same skill",{origin:"App wrote this for practice"});
       };
-      card.append(fix,retry,fresh);
+      card.append(fix,retry);
+      if (freshPrompts[number]) card.append(fresh);
       area.append(card);
     }
     const discussion = exchanges.filter(row => row.kind === "explain" || row.kind === "extra");
@@ -495,17 +722,31 @@
       const task=element("article","","review-turn");
       task.append(element("h3","Work sample"),element("small","Question "+(work.index+1)+" · "+work.origin),
         element("p",work.prompt),element("pre",work.value || "No solution submitted."));
-      if(work.follow) task.append(element("p",work.follow),element("blockquote",work.reply || "Follow-up was not answered."));
+      if (work.check) task.append(element("p",work.check));
+      if (work.hints) task.append(element("p","Hints used: " + work.hints[0] + " of " + work.hints[1]));
+      for (const old of work.earlierReplies || []) {
+        task.append(element("small","Earlier question"),element("p",old.question),element("blockquote",old.reply));
+      }
+      if (work.follow) {
+        task.append(element("p",work.follow));
+        if (work.reply) task.append(element("blockquote",work.reply));
+        if (replyEditors.get(work)?.question !== work.follow) {
+          const field = element("textarea","");
+          field.setAttribute("aria-label","Work sample reply");
+          field.maxLength=2000;
+          field.value=work.reply || "";
+          replyEditors.set(work,{field,question:work.follow});
+        }
+        const {field} = replyEditors.get(work);
+        const save=element("button","Save work reply","light");
+        save.onclick=()=>saveWorkReply(field.value);
+        task.append(field,save);
+      }
       const reopen=element("button",work.draft!==undefined ? "Open my private draft" : "Open my work sample","light");
       reopen.onclick=()=>pad.show(reopen);
       task.append(reopen);
       priorities.append(task);
-    }
-    if (entries.length < questions.length) {
-      const remaining = element("details", "");
-      remaining.append(element("summary", "Questions left to practise"));
-      for (const q of questions.slice(entries.length)) remaining.append(element("p", q.text));
-      priorities.append(remaining);
+      if (editingReply) replyEditors.get(work)?.field.focus({preventScroll:true});
     }
     el("download").disabled = Boolean(reviewing) || entries.some(entry => pending.has(entry) || pending.has(entry.transfer) || entry.retries?.some(attempt => pending.has(attempt)));
   }
@@ -525,12 +766,17 @@
     }
   }
 
+  let compareQueue = Promise.resolve();
   function checkPair(record, number, before, after) {
     if (!before || record.comparison || pending.has(record)) return;
     const entry = entries[number];
     record.compareError = false;
-    const work = compareAnswers(number, before, after, record===entry.transfer ? "fresh" : "same").then(result => {
-      record.comparison = result;
+    const variant = record===entry.transfer ? "fresh" : "same";
+    // One comparison at a time. They share the local model with Robin's replies.
+    // In live AI practice a comparison waits for the report, so it never holds the model during the interview.
+    const allowed = () => phase === "report" || !room.dataset.dialogue;
+    const work = compareQueue.then(() => allowed() ? compareAnswers(number, before, after, variant) : null).then(result => {
+      if (result) record.comparison = result;
     }).catch(() => { record.compareError = true; }).finally(() => {
       pending.delete(record);
       if (entries[number] !== entry) return;
@@ -538,6 +784,7 @@
       if (phase === "report") renderReport();
     });
     pending.set(record, work);
+    compareQueue = work;
   }
 
   function recoverComparisons() {
@@ -621,15 +868,52 @@
   }
   room.addEventListener("practice-word-prefix", event => preloadWords(event.detail));
 
+  function timeForProbe() {
+    if (room.dataset.paced !== "1" || !session.minutes || index + 1 >= questions.length) return true;
+    const ends = questionEnds(questions, session.minutes * 60000, phasesOn);
+    const share = ends[index] - (ends[index - 1] || 0);
+    return session.time() + Math.min(45000, share / 3) < ends[index];
+  }
+
+  function submittedWork() {
+    if (work?.value) return {solution:work.value, reply:work.reply || "", check:work.check || ""};
+  }
+
+  let previewTurn;
+  room.addEventListener("voice-preview", ({detail:{preview, text}}) => {
+    if (!["hello","main","follow"].includes(phase) || paused || waiting || !call.handsFree || text.length > 4000) return;
+    const request = dialogueRequest(text, preview.at);
+    request.spoken = true;
+    request.preview = true;
+    const reply = media.post(room.dataset.dialogue, request, false, preview.controller.signal)
+      .then(response => response.json()).catch(() => null);
+    previewTurn = {preview, text, reply, version:generation, work:JSON.stringify(request.work)};
+    reply.then(turn => {
+      if (!turn?.say || turn.move === "advance" || (turn.move === "probe" && !timeForProbe()) || preview.controller.signal.aborted ||
+          previewTurn?.preview !== preview || paused || media.recording?.preview !== preview) return;
+      media.prepare({text:spokenPrompt(turn.say, terms)}, "probe");
+    });
+  });
+
+  function dialogueRequest(answer, lastVoiceAt) {
+    const askedPrompt = phase === "hello" ? prompt : currentQuestion();
+    const request = {index, phase, plan:room.dataset.plan, background, answer, prompt:askedPrompt,
+      history:interviewHistory(answer), spoken:spokenDraft};
+    if (phase !== "hello" && prompt !== askedPrompt) request.lastLine = prompt;
+    if (entries[index]?.extra) request.extra = true;
+    request.work = submittedWork();
+    if (Number.isFinite(lastVoiceAt) && room.dataset.fastTurns === "1") {
+      request.waitMs = RoomMedia.writerTimeLeft(lastVoiceAt, performance.now());
+    }
+    return request;
+  }
+
   async function converse(answer, lastVoiceAt) {
     const version = generation;
     const askedPrompt = phase === "hello" ? prompt : currentQuestion();
     const stage = el("progress").textContent;
-    const history = interviewHistory(answer);
-    const request = {index, phase, plan:room.dataset.plan, background, answer, prompt:askedPrompt, history, spoken:spokenDraft};
-    if (Number.isFinite(lastVoiceAt) && room.dataset.fastTurns === "1") {
-      request.waitMs = Math.max(0, Math.min(3500, Math.floor(lastVoiceAt + 2990 - performance.now())));
-    }
+    const cached = previewTurn;
+    previewTurn = null;
     waiting = true;
     pendingWords = answer;
     media.stopVoice();
@@ -638,8 +922,14 @@
     notice("Robin is listening to what you said…");
     let turn;
     try {
-      const response = await media.post(room.dataset.dialogue, request);
-      turn = await response.json();
+      if (cached && cached.version === version && cached.text === answer && cached.work === JSON.stringify(submittedWork()) &&
+          cached.preview.at === lastVoiceAt && !cached.preview.controller.signal.aborted) {
+        turn = await cached.reply;
+      }
+      if (!turn) {
+        const response = await media.post(room.dataset.dialogue, dialogueRequest(answer, lastVoiceAt));
+        turn = await response.json();
+      }
       if (!turn.origin || !["advance","probe","explain"].includes(turn.move)) throw new Error("No reply");
     } catch {
       if (version === generation) {
@@ -653,10 +943,14 @@
     if (version !== generation) return;
     pendingWords = "";
     if (phase === "hello") {
-      if (turn.move === "advance") return mainQuestion();
+      if (turn.move === "advance") return askNextOrFinish("");
       exchanges.push({index, phase, kind:"explain", prompt:askedPrompt, you:answer, robin:turn.say, origin:turn.origin});
       ask("hello", turn.say, stage, {origin:turn.origin});
       return;
+    }
+    // Keep the remaining time for unanswered questions. Still answer requests for help.
+    if (turn.move === "probe" && !timeForProbe()) {
+      turn = {...turn, move:"advance", say:"", origin:"Interview plan"};
     }
     const entry = entries[index];
     const extra = phase === "follow" && turn.move === "probe" && !entry.extra;
@@ -675,7 +969,7 @@
         index++;
         row.robin = questions[index]?.text || "";
         row.origin = questions[index]?.origin || "";
-        return index < questions.length ? mainQuestion() : report();
+        return askNextOrFinish(turn.say);
       }
     }
     const combined = [...answerParts, answer].join(" ");
@@ -686,14 +980,13 @@
       const main = {question:questions[index], answer, at:session.time(), retries:[], follow:turn.say,
         followOrigin:turn.origin, tip:turn.tip || turn.say};
       entries.push(main);
-      checkPair(main, index, baseline[index], answer);
       if (turn.move === "advance") {
         main.follow = "";
         main.tip = questions[index].guide || "Review your answer and the evidence you gave.";
         index++;
         row.robin = questions[index]?.text || "";
         row.origin = questions[index]?.origin || "";
-        if (index < questions.length) mainQuestion(); else report();
+        askNextOrFinish(turn.say);
       } else {
         ask("follow", main.follow, "Follow-up to question " + (index + 1), {origin:turn.origin});
       }
@@ -713,7 +1006,8 @@
     row.kind = "advance";
     row.robin = questions[index]?.text || "";
     row.origin = questions[index]?.origin || "";
-    if (index < questions.length) mainQuestion(); else report();
+    // A second correction from the answer guide stays in the report. Robin does not ask it and walk on.
+    askNextOrFinish(turn.move === "advance" ? turn.say : "");
   }
 
   async function submit(lastVoiceAt) {
@@ -863,6 +1157,17 @@
         const heard = await media.transcribe();
         if (id !== generation || attempt !== micAttempt) return;
         if (heard?.trim()) spokenDraft = true;
+        if (finishingVoice) {
+          const limit = el("room-answer").maxLength;
+          pendingWords = heard?.trim() || "";
+          while (pendingWords.length > limit) {
+            const space = pendingWords.lastIndexOf(" ", limit);
+            const end = space > 0 ? space : limit;
+            answerParts.push(pendingWords.slice(0, end));
+            pendingWords = pendingWords.slice(end).trimStart();
+          }
+          return;
+        }
         const lengthNotice = media.putSpokenAnswer(el("room-answer"), heard);
         if (call.handsFree && !call.muted) {
           if (lengthNotice) {
@@ -875,7 +1180,7 @@
         }
         notice(lengthNotice || (heard ? "Check the words. You can also record more before you send." : "No words came through. Try again or type."));
       } catch {
-        if (id === generation && attempt === micAttempt) {
+        if (!finishingVoice && id === generation && attempt === micAttempt) {
           if (call.handsFree) call.setMuted(true);
           notice("Speech input is unavailable. You can type your answer.");
         }
@@ -883,6 +1188,12 @@
         if (id === generation && attempt === micAttempt) {
           micState = "off";
           controls();
+          if (finishingVoice) {
+            report();
+            notice(pendingWords ? "Time is up. Your last words are in the report for you to check." :
+              "Time is up. Robin could not hear the last words.");
+            return;
+          }
           if (sendAnswer) {
             el("last-spoken").textContent = "Robin heard “" + el("room-answer").value + "”";
             el("last-spoken").hidden = false;
@@ -924,7 +1235,8 @@
     if (el("auto-turn")?.checked && room.dataset.fastTurns === "1") {
       el("start").disabled = true;
       notice("Getting Robin’s voice ready…");
-      await preparingVoice;
+      room.dataset.thinking = "1";
+      try { await preparingVoice; } finally { room.dataset.thinking = "0"; }
       el("start").disabled = false;
       if (phase !== "setup") return;
     }
@@ -942,6 +1254,7 @@
     pendingWords = "";
     baseline = entries.map(entry => entry.skipped ? "" : entry.retries.at(-1)?.answer || entry.answer);
     entries.length = 0;
+    phaseStarts = [];
     clearClip();work=null;pad.offer("");companyNotes="";el("my-questions").value="";el("question-note").textContent="";
     index = 0;
     session.start(session.minutes);
@@ -976,16 +1289,21 @@
       }
       call.muted = call.handsFree;
       el("background").value = savedState.background;
-      el("terms").value = savedState.termsText;
+      el("terms").value = RoomMedia.withOwnWords(savedState.termsText, el("terms").dataset.ownWords || "",
+        el("terms").defaultValue, savedState.ownWordsText ?? null);
       setUpWords();
       baseline = savedState.baseline;
       work=savedState.work || null;
-      if(work) pad.offer(work.prompt,work.value,false,work.draft,workCredit(work.origin));
+      if(work) {
+        pad.offer(work.prompt,work.value,false,work.draft,workCredit(work.origin));
+        panel.load(work);
+      }
       companyNotes=savedState.companyNotes || "";el("my-questions").value=companyNotes;el("question-note").textContent=companyNotes;
       el("practice-mode").value=savedState.style || "mock";
       ownsSave=true;
       index = savedState.index;
       savedState.entries.forEach((entry, i) => entries.push({...entry, question: questions[i]}));
+      phaseStarts = savedState.phaseStarts || [];
       exchanges = savedState.exchanges || [];
       pendingWords = savedState.pendingWords || "";
       answerParts = savedState.answerParts || [];
@@ -1038,7 +1356,7 @@
     if (phase === "main") entries.push({question: questions[index], skipped: true});
     if (!["main", "follow"].includes(phase)) return;
     index++;
-    if (index >= questions.length) report(); else mainQuestion();
+    askNextOrFinish("Okay. Let's go to the next question.");
   });
   room.addEventListener("interviewer-finished",()=>{
     if (!call.handsFree && el("auto-turn").checked && !paused && !waiting && micState==="off" && ["hello","main","follow","retry","transfer"].includes(phase)
@@ -1051,8 +1369,14 @@
   el("end").addEventListener("click", report);
   el("download").addEventListener("click", () => {
     const lines = [document.querySelector("main > .company").textContent, el("coverage").textContent,
-      [...el("priorities").querySelectorAll("h3, li, summary, details p")].map(node => node.textContent).join("\n")];
-    if(work) lines.push("Work sample",work.prompt,work.value || "No solution submitted.",work.follow || "",work.reply || "");
+      [...el("priorities").querySelectorAll(":scope > h3, li, summary, details p")].map(node => node.textContent).join("\n")];
+    if (work) {
+      lines.push("Work sample",work.prompt,work.value || "No solution submitted.",work.check || "",
+        work.hints ? "Hints used: " + work.hints[0] + " of " + work.hints[1] : "");
+      for (const old of work.earlierReplies || []) lines.push("Earlier question",old.question,old.reply);
+      lines.push(work.follow || "",work.reply || "");
+    }
+    if (phasesOn) lines.push([...el("phase-scores").querySelectorAll("h3, h4, p, li")].map(node => node.textContent).join("\n"));
     if(companyNotes) lines.push("Questions to ask the employer",companyNotes);
     for (const [i, card] of [...el("entries").children].entries()) {
       const copy = card.cloneNode(true);
@@ -1087,6 +1411,7 @@
   });
   function stopPrompt() {
     media.stopVoice();
+    call.caption(prompt);
     call.listenWhenReady();
   }
   el("stop-voice").addEventListener("click", stopPrompt);
@@ -1129,6 +1454,7 @@
   el("terms").addEventListener("change", () => { if (phase === "setup") prepareNextQuestion(); });
   if(room.dataset.tools==="0") el("device-check").hidden=true;
   function clearRoom() {
+    clearDeadline();
     media.clearPrepared();
     clearClip();el("keep-clip").checked=false;
     session.stop();

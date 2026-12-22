@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from question_plan import prepare_plan
+import progress
 
 import requests
 from bs4 import BeautifulSoup
@@ -80,14 +81,6 @@ def interview_periods(body):
             yield start, end, label
             break
 
-
-THEMES = {
-    "changing_case": "Your client wants faster replies. Halfway through the work you learn that approvals cause the delay. What would you change first?",
-    "project": "Pick a small project for this role. What would you build first, and how would you show the team it works?",
-    "design": "Pick a system this team might need. How would you design it, and what would you change if demand doubled?",
-    "coding": "Think of a coding problem from your work. How would you build a small solution and test the hardest case?",
-    "teamwork": "Tell me about a time your team disagreed. What did you do, and what happened next?",
-}
 
 ROUND_TYPES = (
     (r"system design (?:round|interview)|(?:was asked to|asked me to) design", "design", "a system design exercise"),
@@ -165,8 +158,23 @@ def read_public(url):
 
 
 def discover_web(company, role):
-    rows = DDGS(timeout=5).text(f'"{company}" "{role}" interview experience', timelimit="y", max_results=12)
-    return [row["href"] for row in rows if isinstance(row.get("href"), str)]
+    queries = [f'"{company}" "{role}" interview experience',
+               f'"{company}" "{role}" interview questions candidate',
+               f'"{company}" interview experience hiring process']
+    def lookup(query):
+        rows = DDGS(timeout=5).text(query, timelimit="y", max_results=12)
+        return [row["href"] for row in rows if isinstance(row.get("href"), str)]
+
+    urls = []
+    failures = 0
+    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
+        searches = [pool.submit(lookup, query) for query in queries]
+        for search in searches:
+            try:
+                urls.extend(search.result())
+            except (DDGSException, requests.RequestException, ValueError, KeyError, TypeError, OSError):
+                failures += 1
+    return urls, failures
 
 
 def discover_dev(company, role):
@@ -287,10 +295,16 @@ def live_reports(company, role, today):
     urls = []
     errors = 0
     with ThreadPoolExecutor(max_workers=3) as pool:
-        searches = [pool.submit(provider, company, role) for provider in (discover_fde, discover_web, discover_dev)]
-        for search in searches:
+        web = pool.submit(discover_web, company, role)
+        feeds = [pool.submit(provider, company, role) for provider in (discover_fde, discover_dev)]
+        for search in [web, *feeds]:
             try:
-                urls.extend(search.result())
+                if search is web:
+                    found, failures = search.result()
+                    urls.extend(found)
+                    errors += failures
+                else:
+                    urls.extend(search.result())
             except (DDGSException, ElementTree.ParseError, requests.RequestException, ValueError, KeyError, TypeError, OSError):
                 errors += 1
     candidates = list(dict.fromkeys(url.split("?")[0].split("#")[0] for url in urls if supported_url(url)))
@@ -307,28 +321,22 @@ def live_reports(company, role, today):
     return reports, errors
 
 
-def build_pack(company, role, details, online, today=None):
+def collect_reports(company, role, online, today=None):
     today = today or date.today()
     reports = reviewed(company, role, today)
     errors = 0
     if online:
+        progress.step("Checking the web for interview reports")
         found, errors = live_reports(company, role, today)
         reports = found + reports
     reports.sort(key=lambda r: r.published, reverse=True)
     unique = {}
     for report in reports:
         unique.setdefault(report.url.rstrip("/"), report)
-    questions = []
-    asked = set()
+    return {"reports": [asdict(r) for r in unique.values()], "online": online,
+            "limited": bool(errors), "checked": today.isoformat()}
 
-    def add(text, origin, source=None):
-        if text and text not in asked:
-            questions.append({"text": text, "origin": origin, "source": source})
-            asked.add(text)
 
-    for report in unique.values():
-        add(report.quote, "Reported question", report.url)
-        if report.theme:
-            add(THEMES[report.theme], "App wrote this from a report", report.url)
-    return prepare_plan(company, role, details, {"reports": [asdict(r) for r in unique.values()], "questions": questions,
-            "online": online, "limited": bool(errors), "checked": today.isoformat()})
+def build_pack(company, role, details, online, today=None, **options):
+    pack = collect_reports(company, role, online, today)
+    return prepare_plan(company, role, details, pack, **options)

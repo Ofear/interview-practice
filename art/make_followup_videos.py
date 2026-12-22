@@ -10,10 +10,10 @@ import time
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
-from room_engine import LocalConnection, Speech
+from room_engine import LocalConnection, Speech, uses_kokoro
 
 
-def render(wav, natural, script=None):
+def render(wav, natural, script=None, face=None):
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     headers = {"Content-Type": "audio/wav"}
     if natural:
@@ -27,6 +27,8 @@ def render(wav, natural, script=None):
             conn.request("POST", "/speak", wav, headers)
             reply = conn.getresponse()
             if reply.status == 200:
+                if face and reply.getheader("X-Robin-Face") != face:
+                    raise RuntimeError(f"The running face worker is not {face}. Start robin-speaking-{face}.service.")
                 data = reply.read()
                 if not data.startswith(bytes.fromhex("1a45dfa3")):
                     raise ValueError("Expected WebM")
@@ -39,23 +41,43 @@ def render(wav, natural, script=None):
         time.sleep(1)
 
 
-def build(natural):
+def build_kokoro():
+    """The stock clips again with the Kokoro voice and the FlashHead face, so one call has one voice."""
+    from speaking_avatar import FIXED_CLIPS
+
+    os.environ["INTERVIEW_VOICE"] = "kokoro"
+    if not uses_kokoro():
+        raise SystemExit("The Kokoro voice files are missing. Run setup_voice.py first.")
+    voice = Speech()
+    for line, relative in FIXED_CLIPS.items():
+        target = root / "static/robin/kokoro" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = render(voice.speak(line), True, line, "flashhead")
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            pending = Path(staging) / target.name
+            pending.write_bytes(data)
+            pending.replace(target)
+        print(target.name, len(data), flush=True)
+
+
+def build(natural, flashhead=False):
     from speaking_avatar import FIXED_CLIPS, WELCOME
 
     folder = root / "static/robin"
+    os.environ["INTERVIEW_VOICE"] = "piper"  # These stock clips hold the Piper voice.
     voice = Speech()
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         for line, relative in FIXED_CLIPS.items():
             original = folder / relative
-            if natural:
-                target = folder / "natural" / relative
+            if natural or flashhead:
+                target = folder / ("flashhead" if flashhead else "natural") / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 wav = temp / "voice.wav"
                 args = ["/usr/bin/ffmpeg", "-v", "error", "-y"]
                 subprocess.run([*args, "-i", original, "-vn", "-ac", "1", "-ar", "22050", wav], check=True)
                 clip = temp / "render.webm"
-                clip.write_bytes(render(wav.read_bytes(), True, line))
+                clip.write_bytes(render(wav.read_bytes(), natural, line, "flashhead" if flashhead else None))
                 # Keep the original Opus packets so changing the face never changes the voice.
                 subprocess.run([*args, "-i", clip, "-i", original, "-map", "0:v:0", "-map", "1:a:0",
                                 "-c", "copy", temp / "result.webm"], check=True)
@@ -76,4 +98,10 @@ def build(natural):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--natural", action="store_true", help="Rebuild calmer versions from the stock audio.")
-    build(parser.parse_args().natural)
+    parser.add_argument("--flashhead", action="store_true", help="Rebuild the clips with the FlashHead worker.")
+    parser.add_argument("--kokoro", action="store_true", help="Make the clips with the Kokoro voice and FlashHead.")
+    options = parser.parse_args()
+    if options.kokoro:
+        build_kokoro()
+    else:
+        build(options.natural, options.flashhead)

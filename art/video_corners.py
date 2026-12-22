@@ -128,8 +128,8 @@ def corner_track(cues, frames, fps):
     return np.average(values, axis=1, weights=(1, 2, 3, 4, 3, 2, 1))
 
 
-def encode_with_corners(clip, output, cues, detector, ffmpeg, codec, timeout_seconds=30):
-    video = cv2.VideoCapture(str(clip))
+def encode_with_corners(clip, output, cues, detector, ffmpeg, codec, timeout_seconds=30, video=None):
+    video = video or cv2.VideoCapture(str(clip))
     try:
         if not video.isOpened():
             raise OSError("Cannot open rendered face")

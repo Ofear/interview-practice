@@ -99,6 +99,7 @@ class RobinPortrait {
   }
   rest() {
     this.weights = [1, 0, 0, 0];
+    this.quietSince = null;
     this.lastSoundTime = null;
     this.wasClosed = false;
     this.strength = 0;
@@ -111,10 +112,12 @@ class RobinPortrait {
     let cues = [];
     let hasJaw = false;
     let vowelStart = false;
+    let closedEnd = false;
     for (let p = 12; p+8 <= data.byteLength;) {
       const size = data.getUint32(p+4, true);
       if (p+8+size > data.byteLength) break;
       const tag = data.getUint32(p);
+      if (tag === 0x7262636c && size === 1) closedEnd = data.getUint8(p+8) === 1; // rbcl
       if (tag === 0x72626f70 && size === 1) vowelStart = data.getUint8(p+8) === 1; // rbop
       if (tag === 0x72627673 && !hasJaw && size % 5 === 0) { // rbvs
         cues = [];
@@ -135,6 +138,7 @@ class RobinPortrait {
       }
       p += 8 + size + size%2;
     }
+    if (closedEnd && cues.at(-1)?.shape === 3) cues.at(-1).closedEnd = true;
     if (vowelStart) {
       const first = cues.find(cue => cue.shape !== 3);
       if (first) first.opensOnVowel = true;
@@ -164,7 +168,7 @@ class RobinPortrait {
         }
         if (!i || cues[i-1].shape === 3) openStart = at;
       }
-      adjusted.push({...cue, at, covered: cue.shape === 0 && release > 0 && at === release});
+      adjusted.push({...cue, at, contact: cue.shape === 3 && at < cue.at, covered: cue.shape === 0 && release > 0 && at === release});
     }
     return adjusted;
   }
@@ -213,12 +217,23 @@ class RobinPortrait {
       target += (sound.next.jaw - target) * t * t * (3 - 2*t);
     }
     const drive = sound.jaw === undefined ? Math.sqrt(energy) : .65 + .35 * Math.sqrt(energy);
+    if (sound.rms < .35) this.quietSince ??= elapsed;
+    else this.quietSince = null;
+    if (this.quietSince !== null) {
+      const quiet = Math.max(0, elapsed - this.quietSince - 95);
+      target *= Math.exp(-quiet / 48);
+    }
+    const resting = timedShape === 3 && !sound.next && !sound.closedEnd;
+    if (sound.next?.contact && timedShape !== 3) {
+      const remaining = Math.max(0, Math.min(1, (sound.next.at - elapsed) / 62));
+      target *= remaining * remaining * (3 - 2 * remaining);
+    }
     const opening = timedShape === 3 ? 0 : target * drive;
     let time = 38;
     if (opening > this.strength) time = 23;
-    else if (timedShape === 3) time = 13;
+    else if (timedShape === 3) time = resting ? 105 : 13;
     this.strength += (opening - this.strength) * (1 - Math.exp(-dt / time));
-    if (timedShape === 3 && sound.held >= 22) this.strength = 0;
+    if (timedShape === 3 && !resting && sound.held >= 22) this.strength = 0;
     if (timedShape !== 3) {
       const blend = this.wasClosed ? 1 : 1 - Math.exp(-dt / 29);
       const pose = sound.covered && this.pose === 0 ? 3 : this.pose;

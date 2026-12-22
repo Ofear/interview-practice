@@ -9,6 +9,22 @@ class CallControls {
     this.checkId = 0;
     this.captions = true;
     this.el = (id) => document.getElementById(id);
+    const classForStatus = (status) => {
+      if (status === "Listening") return "listening";
+      if (status === "Muted") return "muted";
+      if (/^(Getting|Preparing)/.test(status)) return "thinking";
+      return "idle";
+    };
+    document.addEventListener("keydown", (event) => {
+      if (event.repeat || !event.altKey || event.ctrlKey || event.metaKey ||
+          event.target.closest("input,textarea,select,dialog,[contenteditable]")) return;
+      const id = {KeyM:"dock-mic", KeyV:"camera", KeyC:"captions"}[event.code];
+      if (!id || (id === "dock-mic" && (!this.active || !this.handsFree))) return;
+      const button = this.el(id);
+      if (!button.getClientRects().length || button.disabled) return;
+      event.preventDefault();
+      button.click();
+    });
     this.el("camera").onclick = () => media.toggleCamera();
     this.el("test-mic").onclick = () => this.testMic();
     this.el("test-speaker").onclick = () => this.testSpeaker();
@@ -16,7 +32,7 @@ class CallControls {
       if (!this.active && this.room.dataset.tools === "0") return;
       if (this.active) {
         this.stopTest();
-        if (this.handsFree) this.setMuted(!this.muted);
+        if (this.handsFree) this.setMuted(!this.muted, true);
         else options.mic();
       } else this.testMic();
     };
@@ -43,6 +59,7 @@ class CallControls {
     room.addEventListener("media-status", (e) => {
       this.el("media-state").textContent = e.detail;
       this.paintMic(e.detail);
+      this.room.dataset.voice = classForStatus(this.el("media-state").textContent);
     });
     room.addEventListener("mic-disconnected", () => {
       if (this.handsFree) this.setMuted(true);
@@ -50,7 +67,7 @@ class CallControls {
       this.media.notice("Your mic disconnected. You can type or reconnect the mic.");
     });
     room.addEventListener("interviewer-finished", () => this.listenWhenReady());
-    room.addEventListener("work-open", () => { if (this.handsFree) options.cancelMic(); });
+    room.addEventListener("work-open", () => this.listenWhenReady());
     room.addEventListener("work-close", () => this.listenWhenReady());
     this.el("auto-turn")?.addEventListener("change", () => {
       this.muted = false;
@@ -71,22 +88,24 @@ class CallControls {
   paintMic(status = this.el("media-state").textContent) {
     const button = this.el("dock-mic");
     const handsFree = this.active && this.handsFree;
+    button.classList.toggle("mic-muted", Boolean(handsFree && this.muted));
+    button.title = handsFree ? "Mute or unmute (Alt + M)" : "";
     button.querySelector("span").textContent = handsFree ? (this.muted ? "Unmute" : "Mute")
       : status === "Listening" ? "Finish answer" : "Microphone";
     button.setAttribute("aria-pressed", String(handsFree ? Boolean(this.muted) : status === "Listening"));
     if (handsFree && this.muted && ["Ready", "Your turn", "Check your words"].includes(status))
       this.el("media-state").textContent = "Muted";
   }
-  setMuted(muted) {
+  setMuted(muted, keepStream = false) {
     this.muted = muted;
-    if (muted) this.options.cancelMic();
+    if (muted) this.options.cancelMic(keepStream);
     this.media.status(muted ? "Muted" : this.media.speaking ? "Robin is speaking" : "Your turn");
     this.options.onMute?.(muted);
     this.listenWhenReady();
   }
   listenWhenReady() {
     if (this.active && this.handsFree && !this.muted && !this.media.speaking
-        && !document.querySelector("dialog[open], #work-panel:not([hidden])")) this.options.listen();
+        && !document.querySelector("dialog[open]")) this.options.listen();
   }
   message(text) {
     this.el("device-message").textContent = text;
@@ -283,6 +302,7 @@ class WorkPanel {
     this.otherInput = field;
     field.oninput = () => {
       this.input.value = field.value;
+      this.input.dispatchEvent(new Event("input"));
     };
     doc.getElementById("draft").onclick = () => document.getElementById("draft-work").click();
     doc.getElementById("use").onclick = () => {

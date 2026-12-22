@@ -1,1 +1,119 @@
 :root{color-scheme:light;--ink:#182e2a;--soft:#53635f;--line:#d0d9d2;--green:#205b4a;--paper:#f7f8f2}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "DM Sans",system-ui,sans-serif}header{border-bottom:1px solid var(--line);background:#fff}.bar,main{width:min(1030px,90%);margin:auto}.bar{height:68px;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none}.mark{font-size:30px;color:var(--green)}.local,small,.hint,.back,.step,.company,aside p{color:var(--soft)}main{padding:44px 0 64px}.back{font-size:.91rem}.company{font-weight:600;margin:24px 0 0}h1,h2{line-height:1.13;text-wrap:balance}h1{font:normal clamp(38px,5vw,62px)/1.06 "Source Serif 4",Georgia,serif;letter-spacing:-.04em;margin:10px 0 28px}h2{font-size:1.35rem;margin:0 0 18px}a{color:var(--green);text-underline-offset:3px}.layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);gap:44px}.panel{background:white;border:1px solid var(--line);border-radius:14px;padding:clamp(18px,3vw,32px)}aside{padding:20px 0;min-width:0}label{display:block;font-weight:650;margin-bottom:6px}label span{font-weight:400;color:var(--soft)}input:not([type=checkbox]),textarea{width:100%;font:inherit;color:inherit;border:1px solid #94a69b;border-radius:7px;padding:10px 12px;margin-bottom:16px;background:#fff}textarea{resize:vertical}input[type=checkbox]{accent-color:var(--green);width:18px;height:18px}.check{display:flex;align-items:center;gap:8px}.hint,.status,small{font-size:.875rem}.hint{margin:0 0 18px}button,.button{display:inline-block;background:var(--green);color:white;padding:11px 17px;border:0;border-radius:7px;line-height:1.4;font-family:inherit;font-size:.97rem;font-weight:650;cursor:pointer;text-decoration:none}button:hover,.button:hover{background:#124335}button:disabled{opacity:.65;cursor:wait}:focus-visible{outline:3px solid #c1732b;outline-offset:3px}button.quiet{background:#fff;color:#823c32;border:1px solid var(--line)}.status:empty{display:none}.jobs,.questions{padding:0;margin:18px 0 0;list-style:none}.jobs li,.questions li,.source,details{border-top:1px solid var(--line);padding:15px 0}.jobs a,.questions a,.source a{display:block;overflow-wrap:anywhere}.jobs a,.questions a{font-weight:550;text-decoration:none}.jobs a:hover,.questions a:hover{text-decoration:underline}small{display:block}.origin{display:inline-block;color:#43534f;background:#edf1ec;border-radius:4px;padding:3px 7px;font-size:.8rem}.origin.reported{background:#e7f1fa;color:#244c70}.questions .origin{margin:3px 0 6px}.source p{margin:.4em 0}.source a{margin:.35em 0}.step,nav{display:flex;align-items:center;justify-content:space-between;gap:10px}.practice{max-width:720px}.practice h2{font:normal clamp(24px,3.4vw,38px)/1.2 Georgia,serif;margin:24px 0}.credit{border-left:3px solid var(--line);padding-left:12px;margin-bottom:20px}.practice textarea{margin-bottom:0}summary{cursor:pointer}@media(max-width:700px){.layout{grid-template-columns:1fr;gap:10px}main{padding-top:26px}.bar{height:56px}.step{align-items:flex-start;flex-wrap:wrap}.local{font-size:.78rem}}
+
+:root {
+  --paper: #f3f6f5;
+  --ink: #142d30;
+  --green: #106454;
+  --line: #d5e0dc;
+}
+body {font: 16px/1.5 "DM Sans", system-ui, sans-serif}
+.bar, main {width: min(1100px, 91%)}
+.brand {font-size: 1.32rem; letter-spacing: -.04em; color: var(--ink)}
+.mark {
+  display: grid;
+  place-items: center;
+  background: var(--green);
+  border-radius: 11px 11px 11px 3px;
+  color: white;
+  font: 600 23px Georgia, serif;
+  width: 35px;
+  height: 35px;
+}
+.local {font-size: .9rem}
+h1 {font: 650 clamp(2rem, 4vw, 3.1rem)/1.12 system-ui, sans-serif; overflow-wrap: anywhere}
+.workspace-heading h1 {margin: 0 0 9px}
+.workspace-heading p {color: var(--soft); margin: 0 0 28px}
+.panel {box-shadow: 0 4px 14px #142d3006; border-radius: 18px}
+.job-fields {display: grid; grid-template-columns: 1fr 1.35fr; gap: 14px}
+.job-fields > div, .layout > * {min-width: 0}
+.check {align-items: flex-start; font-weight: 500}
+.check input {flex: none; margin: 3px 2px 0 0}
+#add-job button, #start {width: 100%; min-height: 48px}
+.link-row {display: flex; gap: 10px; align-items: stretch}
+.link-row input:not([type=checkbox]) {margin-bottom: 0}
+#add-job .link-row button {width: auto; flex: none}
+#link-status {margin: 8px 0 18px}
+#add-job textarea {min-height: 155px}
+.library {padding: 0}
+.preview {position: relative; margin: 0 0 26px}
+.preview img {display: block; width: 100%; height: auto; border-radius: 18px}
+.preview figcaption {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #102323d9;
+  color: white;
+  font-size: .85rem;
+}
+.preview strong {margin-right: 6px}
+.library h2 {margin-bottom: 10px}
+.jobs {margin-top: 0; max-height: 360px; overflow: auto}
+.jobs li {padding: 0}
+.jobs a {padding: 14px 30px 14px 2px; position: relative; color: var(--ink)}
+.jobs a::after {content: "→"; color: var(--green); position: absolute; right: 6px; top: 20px}
+.jobs small {font-weight: 400}
+summary {font-weight: 600; color: var(--green)}
+summary:hover {text-decoration: underline}
+main:has(#code) {max-width: 610px; margin-top: 6vh}
+main:has(#code) button {width: 100%}
+@media (max-width: 700px) {
+  .job-fields {grid-template-columns: 1fr; gap: 0}
+  .library {padding-top: 16px}
+  .library:has(.jobs) .preview {display: none}
+  .layout:has(.jobs) {display: flex; flex-direction: column-reverse}
+  .library .jobs {max-height: 215px}
+  .workspace-heading p {margin-bottom: 10px}
+}
+
+body {background: linear-gradient(155deg,#e7f2ec,transparent 510px),var(--paper); min-height:100vh}
+header {background:#ffffffed}
+.bar .brand {display:inline-flex; align-items:center; gap:10px}
+.mark {background:linear-gradient(140deg,#138370,#115446);box-shadow:0 3px 7px #19554524}
+.local {display:flex;gap:8px;align-items:center}
+.local::before {content:"";width:9px;height:8px;border:1.5px solid currentColor;border-radius:2px;box-shadow:0 -5px 0 -2px white,0 -5px 0 -1px currentColor}
+.panel {box-shadow:0 10px 32px #183f3510}
+button:not(.text-action),.button {border-radius:10px}
+input:not([type=checkbox],[type=radio]),textarea,select {border-radius:9px;border-color:#a8bcb6}
+:is(input,textarea,select):focus-visible {outline:3px solid #36867544;outline-offset:2px;border-color:var(--green)}
+.layout:has(.library) {gap:clamp(20px,3.5vw,48px)}
+.library .preview {position:relative; box-shadow:0 12px 28px #133b3520}
+.item-count {display:inline-block;vertical-align:middle;font-size:.82rem;padding:2px 9px;border-radius:20px;background:#dcebe5;color:#295a50}
+.jobs li:has(a:hover) {background:#e5f1eb}
+.job-intro {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 30px}
+.job-intro > div {min-width:0;flex:1 1 450px}
+.job-intro h1 {margin:5px 0 10px}
+.job-intro p {margin:0}
+.job-stats,.access-help {color:var(--soft);font-size:.93rem}
+.access-help {margin:16px 0 0}
+#question-filter {margin:18px 0 0}
+.questions li {position:relative;padding-left:40px}
+.questions li::before {content:attr(data-number);position:absolute;left:0;top:19px;color:var(--soft);font-size:.85rem;font-variant-numeric:tabular-nums}
+.questions .origin {font-size:.78rem}
+.layout:has(.questions) aside {padding:22px;background:#ffffff94;border:1px solid var(--line);border-radius:16px;align-self:start}
+main:has(#code) .practice {padding:clamp(20px,4vw,38px)}
+@media(max-width:700px) {
+  .bar {height:58px}
+  .local {font-size:.78rem}
+  main {padding-top:24px}
+  .job-intro .button {display:block;text-align:center}
+  .job-intro > p {width:100%}
+}
+
+.job-post { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+.plan-form, .words-form { margin: 1.2rem 0; }
+.plan-form [role="status"]:empty { display: none; }
+.questions li > small { display: block; margin-top: .4rem; }
+
+.progress { margin-top: .6rem; }
+.progress-time { display: flex; align-items: center; gap: .5rem; margin: 0; font-weight: 600; }
+.progress-time::before { content: ""; width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid currentColor;
+  border-right-color: transparent; animation: progress-turn .8s linear infinite; }
+.progress-steps { margin: .4rem 0 0; padding-left: 1.4rem; }
+.progress-steps .done { opacity: .65; }
+.progress-steps .done::marker { content: "✓  "; }
+.progress-steps .now { font-weight: 600; }
+.progress-time.stopped::before { animation: none; }
+@keyframes progress-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .progress-time::before { animation: none; border-right-color: currentColor; } }

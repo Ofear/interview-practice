@@ -3,8 +3,13 @@ class MicInput extends AudioWorkletProcessor {
     super();
     this.buffer = new Float32Array(2048);
     this.used = 0;
-    this.port.onmessage = () => {
+    this.port.onmessage = ({data}) => {
       if (this.used) this.port.postMessage(this.buffer.slice(0, this.used));
+      this.used = 0;
+      if (data === "check") {
+        this.port.postMessage("checked");
+        return;
+      }
       this.port.postMessage("done");
       this.stopped = true;
     };

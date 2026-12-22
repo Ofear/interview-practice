@@ -17,6 +17,11 @@ import wave
 from answer_review import evidence
 from setup_voice import model_dir
 from mouth_cues import add_mouth_cues, first_sound_alignment
+from kokoro_voice import RATE as KOKORO_RATE, KokoroVoice, PhonemeAlignment, as_pcm, available as kokoro_available
+
+from streaming_words import LiveReader
+
+KOKORO_VOLUME = .82
 
 
 class LocalConnection(http.client.HTTPConnection):
@@ -39,14 +44,70 @@ FOCUS = {
 }
 
 
+# Measured on an 8 GB card with a 4096 token context: each layer of the 7B model takes about 190 MiB,
+# plus about 400 MiB for the context. The speech reader and the face worker need about 2100 MiB.
+# With more than 20 layers the card was almost full (7669 of 8188 MiB) and replies got slower.
+BIG_MODEL_LAYERS = 33
+LAYER_MIB, CONTEXT_MIB, LATER_LOADS_MIB = 190, 400, 2100
+MOST_LAYERS_ON_A_SMALL_CARD = 20
+SMALL_CARD_MIB = 8500
+
+
+CHATML_FILES = ("spoken.gguf", "olmo.gguf", "focus.gguf")
+
+
+# No thinking before a live reply. "conversational_mode" gives NVIDIA Bolt models short spoken replies;
+# models without it in their chat format (Qwen3.5) ignore it.
+SPOKEN_STYLE = {"enable_thinking": False, "conversational_mode": True}
+
+
+NEW_SPOKEN_FILE = "spoken-qwen3.5-2b.gguf"
+
+
+def spoken_file():
+    """The model for Robin's live replies. Files named spoken*.gguf get the fast settings for a voice turn."""
+    chosen = os.getenv("INTERVIEW_SPOKEN_FILE")
+    if chosen:
+        return chosen
+    return NEW_SPOKEN_FILE if (model_dir() / NEW_SPOKEN_FILE).is_file() else "spoken.gguf"
+
+
+def is_spoken(filename):
+    return filename.startswith("spoken")
+
+
+def new_reply_rules(model):
+    """The reply rules made for the newer live model. The old models keep their old rules."""
+    filename = getattr(model, "filename", "")
+    return isinstance(filename, str) and is_spoken(filename) and filename != "spoken.gguf"
+
+
+def gpu_layers(filename, free_mib, card_mib=0):
+    if is_spoken(filename):
+        return 99 if free_mib >= 1800 else 0
+    forced = os.environ.get("INTERVIEW_GPU_LAYERS", "")
+    if forced.isascii() and forced.isdigit():
+        return int(forced)
+    layers = (free_mib - CONTEXT_MIB - LATER_LOADS_MIB) // LAYER_MIB
+    if card_mib <= SMALL_CARD_MIB:
+        layers = min(layers, MOST_LAYERS_ON_A_SMALL_CARD)
+    if layers < 6:
+        return 0
+    return 99 if layers >= BIG_MODEL_LAYERS else layers
+
+
 class LocalCoach:
-    def __init__(self, filename="olmo.gguf"):
+    on_gpu, threads, cache_mib, idle_seconds = True, 4, 0, 120
+
+    def __init__(self, filename="olmo.gguf", context_size=None):
+        self.context_size = context_size
         self.filename = filename
         self.accelerated = False
         self.gpu_failed = False
         self.lock = threading.Lock()
         self.process = None
         self.folder = None
+        self.connection = None
         atexit.register(self.close)
 
     def close(self):
@@ -64,7 +125,9 @@ class LocalCoach:
             self.folder = None
 
     def call(self, path, data=None, timeout=45):
-        conn = LocalConnection(Path(self.folder.name) / "coach.sock", timeout)
+        if not self.folder:
+            raise OSError("Local coach is not running.")
+        conn = self.connection = LocalConnection(Path(self.folder.name) / "coach.sock", timeout)
         try:
             conn.request("POST" if data else "GET", path, json.dumps(data).encode() if data else None,
                          {"Content-Type": "application/json"})
@@ -85,25 +148,24 @@ class LocalCoach:
         binary = root / "llama/llama-server"
         options = ["--device", "none", "-ngl", "0"]
         accelerated = root / "llama-vulkan/llama-server"
-        if self.filename in ("spoken.gguf", "olmo.gguf") and accelerated.is_file() and not self.gpu_failed:
-            try:
-                devices = subprocess.run([accelerated, "--list-devices"], capture_output=True,
-                                         text=True, timeout=5, check=True)
-                for name, description, free in re.findall(
-                        r"^  (Vulkan\d+): (.+?) \(\d+ MiB, (\d+) MiB free", devices.stdout + devices.stderr, re.M):
-                    if any(make in description for make in ("NVIDIA", "Radeon RX")) and int(free) >= (1800 if self.filename == "spoken.gguf" else 5000):
-                        binary = accelerated
-                        layers = "99" if self.filename == "spoken.gguf" else "28"
-                        options = ["--device", name, "--load-mode", "none", "-ngl", layers, "-b", "256", "-ub", "64", "-fa", "on"]
-                        break
-            except (OSError, subprocess.SubprocessError):
-                pass
+        if self.on_gpu and (is_spoken(self.filename) or self.filename == "olmo.gguf") and accelerated.is_file() and not self.gpu_failed:
+            device, layers = self.gpu_plan(accelerated)
+            if layers:
+                binary = accelerated
+                options = ["--device", device, "--load-mode", "none", "-ngl", str(layers), "-fa", "on"]
+                if is_spoken(self.filename):
+                    options += ["-b", "256", "-ub", "64"]
         self.folder = tempfile.TemporaryDirectory(prefix="room-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+        context = self.context_size or (3072 if is_spoken(self.filename) and binary == accelerated else 4096)
+        template = ["--no-jinja", "--chat-template", "chatml"]
+        if self.filename not in CHATML_FILES:
+            # Newer models bring their own chat format. A live reply has no time to think first.
+            template = ["--jinja", "--reasoning", "off", "--chat-template-kwargs", json.dumps(SPOKEN_STYLE)]
         self.process = subprocess.Popen([
             binary, "-m", root / self.filename, "--host", Path(self.folder.name) / "coach.sock",
-            "--offline", "--no-webui", *options, "-t", "4", "-c", "3072" if binary == accelerated else "4096", "-np", "1",
-            "--no-jinja", "--chat-template", "chatml", "--cache-ram", "0",
-            "--sleep-idle-seconds", "120", "--log-disable",
+            "--offline", "--no-webui", *options, "-t", str(self.threads), "-c", str(context), "-np", "1",
+            *template, "--cache-ram", str(self.cache_mib),
+            "--sleep-idle-seconds", "900" if self.filename == "olmo.gguf" else str(self.idle_seconds), "--log-disable",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         until = time.monotonic() + (150 if self.filename == "olmo.gguf" else 45)
         while time.monotonic() < until and self.process.poll() is None:
@@ -115,9 +177,25 @@ class LocalCoach:
                 time.sleep(0.15)
         self.close()
         if binary == accelerated:
+            logging.getLogger(__name__).warning("The local model did not start on the graphics card. Using the CPU: replies will be slow.")
             self.gpu_failed = True
-            return self.start()
+            try:
+                return self.start()
+            finally:
+                self.gpu_failed = False
         raise OSError("Local coach startup failed")
+
+    def gpu_plan(self, server):
+        """Pick a graphics card and how many model layers fit in its free memory."""
+        try:
+            devices = subprocess.run([server, "--list-devices"], capture_output=True, text=True, timeout=5, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return "", 0
+        for name, description, card, free in re.findall(
+                r"^  (Vulkan\d+): (.+?) \((\d+) MiB, (\d+) MiB free", devices.stdout + devices.stderr, re.M):
+            if any(make in description for make in ("NVIDIA", "Radeon RX")):
+                return name, gpu_layers(self.filename, int(free), int(card))
+        return "", 0
 
     def warm(self):
         if not self.lock.acquire(blocking=False):
@@ -278,44 +356,96 @@ def coach_turn(coach, role, background, question, answer, *, fast=False, skill=N
     return {"follow": follow, "tip": tip, "mode": mode, "quote": quote}
 
 
+def load_voice():
+    import onnx
+    import onnxruntime
+    from piper import PiperVoice
+    from piper.config import PiperConfig
+    from piper.patch_voice_with_alignment import add_alignment_output
+
+    path = model_dir() / "voice.onnx"
+    model = onnx.load(str(path))
+    add_alignment_output(model)
+    settings = onnxruntime.SessionOptions()
+    # Keep CPU time for the mic and the face while Piper makes the first sound.
+    settings.intra_op_num_threads = 4
+    settings.inter_op_num_threads = 1
+    settings.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    session = onnxruntime.InferenceSession(model.SerializeToString(), settings, providers=["CPUExecutionProvider"])
+    config = PiperConfig.from_dict(json.loads(path.with_suffix(".onnx.json").read_text()))
+    return PiperVoice(session=session, config=config)
+
+
 class Speech:
     def __init__(self):
         self.input_lock = threading.Lock()
         self.input_warm_lock = threading.Lock()
         self.output_lock = threading.Lock()
+        self.output_warm_lock = threading.Lock()
         self.model = None
         self.voice = None
+        self.kokoro = None
+        self.live_reader = LiveReader()
         self.prepared_audio = {}
 
-    def warm_input(self, reader=None):
-        if self.model is not None and (reader is None or reader.model is not None):
+    def warm_input(self, reader=None, greeting=None):
+        readers = [item for item in (reader, greeting) if item is not None and item.ready()]
+        input_ready = self.model is not None or self.live_reader.model is not None
+        if input_ready and all(item.model is not None for item in readers):
             return
         if not self.input_warm_lock.acquire(blocking=False):
             return
 
         def load():
             try:
-                if self.model is None and "speech input" not in self.missing_files():
+                if self.model is None and self.live_reader.model is None and "speech input" not in self.missing_files():
                     self.new_decoder()
-                if reader is not None and reader.ready():
-                    reader.warm()
+                for item in readers:
+                    item.warm()
             except Exception as error:
                 logging.getLogger(__name__).warning("Could not prepare speech input (%s)", type(error).__name__)
             finally:
                 self.input_warm_lock.release()
 
-        threading.Thread(target=load, name="prepare-speech-input", daemon=True).start()
+        # Let native speech libraries finish loading before the interpreter exits.
+        threading.Thread(target=load, name="prepare-speech-input", daemon=False).start()
+
+    def warm_output(self):
+        """Load Kokoro before Robin's first line, so that line does not wait for it."""
+        if not uses_kokoro() or self.kokoro is not None or not self.output_warm_lock.acquire(blocking=False):
+            return
+
+        def load():
+            try:
+                with self.output_lock:
+                    if self.kokoro is None:
+                        voice = KokoroVoice(kokoro_voice_name())
+                        list(voice.sentences("Okay."))
+                        self.kokoro = voice
+            except Exception as error:
+                logging.getLogger(__name__).warning("Could not prepare Robin's voice (%s)", type(error).__name__)
+            finally:
+                self.output_warm_lock.release()
+
+        # Like warm_input: let the native voice library finish loading before the interpreter exits.
+        try:
+            threading.Thread(target=load, name="prepare-robin-voice", daemon=False).start()
+        except RuntimeError:
+            self.output_warm_lock.release()
+            raise
 
     def missing_files(self):
         root = model_dir()
         missing = []
-        if not (root / "vosk-model-small-en-us-0.15/am/final.mdl").is_file():
+        if not (root / "vosk-model-small-en-us-0.15/am/final.mdl").is_file() and not self.live_reader.ready():
             missing.append("speech input")
         if not all((root / name).is_file() for name in ("voice.onnx", "voice.onnx.json")):
             missing.append("Robin’s voice")
         return missing
 
     def new_decoder(self):
+        if self.live_reader.ready():
+            return self.live_reader.new_decoder()
         from vosk import KaldiRecognizer, Model, SetLogLevel
         with self.input_lock:
             if self.model is None:
@@ -333,13 +463,18 @@ class Speech:
         return " ".join(filter(None, parts))
 
     def speak(self, text):
-        from piper import PiperVoice, SynthesisConfig
+        from piper import SynthesisConfig
         from piper.voice import PhonemeAlignment
         with self.output_lock:
             if text in self.prepared_audio:
                 return self.prepared_audio[text]
+            if uses_kokoro():
+                result = self.kokoro_audio(text)
+                if any(text == follow for follow, _ in FOCUS.values()):
+                    self.prepared_audio[text] = result
+                return result
             if self.voice is None:
-                self.voice = PiperVoice.load(model_dir() / "voice.onnx", include_alignments=True)
+                self.voice = load_voice()
             audio = io.BytesIO()
             rate = self.voice.config.sample_rate
             sounds = []
@@ -358,3 +493,29 @@ class Speech:
             if any(text == follow for follow, _ in FOCUS.values()):
                 self.prepared_audio[text] = result
             return result
+
+    def kokoro_audio(self, text):
+        if self.kokoro is None:
+            self.kokoro = KokoroVoice(kokoro_voice_name())
+        audio = io.BytesIO()
+        sounds = []
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, KOKORO_RATE, 0, "NONE", ""))
+            spoken = re.sub(r"\bAPI\b", "A-P-I", text).replace(" · ", ", ")
+            for index, (samples, timings) in enumerate(self.kokoro.sentences(spoken)):
+                if index:
+                    pause = round(KOKORO_RATE * .14)
+                    target.writeframes(bytes(pause * 2))
+                    sounds.append(PhonemeAlignment(" ", (), pause))
+                pcm = as_pcm(samples, KOKORO_VOLUME)
+                target.writeframes(pcm)
+                sounds.extend(first_sound_alignment(pcm, timings))
+        return add_mouth_cues(audio.getvalue(), sounds, KOKORO_RATE)
+
+
+def kokoro_voice_name():
+    return os.getenv("INTERVIEW_KOKORO_VOICE", "af_heart")
+
+
+def uses_kokoro():
+    return os.getenv("INTERVIEW_VOICE", "kokoro") == "kokoro" and kokoro_available(kokoro_voice_name())

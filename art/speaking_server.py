@@ -12,6 +12,7 @@ import threading
 from ampixa_talkinghead import Avatar
 from ampixa_talkinghead.detector import FaceLandmarks
 
+from fast_face import FastFace
 from video_corners import encode_with_corners, recording_poses, wav_poses
 
 
@@ -47,7 +48,6 @@ class Speak(BaseHTTPRequestHandler):
                 natural = self.headers.get("X-Robin-Motion") == "natural"
                 self.server.avatar.kw["overall_ctrl_info"] = self.server.profiles[natural]
                 style = {"emotion": "neutral", "head_motion": .75} if natural else {}
-                self.server.avatar.speak(str(sound), str(clip), **style)
                 codec = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "7", "-pix_fmt", "yuv420p",
                          "-row-mt", "1", "-crf", "29", "-b:v", "0", "-c:a", "libopus", "-b:a", "64k"]
                 poses = wav_poses(wav) if natural else []
@@ -58,7 +58,19 @@ class Speak(BaseHTTPRequestHandler):
                             poses = recording_poses(sound, script, self.server.ffmpeg)
                     except (ImportError, ValueError, RuntimeError, subprocess.SubprocessError):
                         print("No recorded sound timings; keeping model movement.", flush=True)
-                if poses:
+                live = None
+                if poses and self.server.fast:
+                    try:
+                        live = self.server.fast.frames(str(sound), **style)
+                    except Exception as exc:
+                        print(f"Fast face render failed ({type(exc).__name__}). Using the standard render from now on.", flush=True)
+                        self.server.fast = None
+                if not live:
+                    self.server.avatar.speak(str(sound), str(clip), **style)
+                if live:
+                    encode_with_corners(sound, web, poses, self.server.detector, self.server.ffmpeg, codec,
+                                        30 + live.count/25, live)
+                elif poses:
                     encode_with_corners(clip, web, poses, self.server.detector, self.server.ffmpeg, codec)
                 else:
                     subprocess.run([self.server.ffmpeg, "-nostdin", "-loglevel", "error", "-i", str(clip),
@@ -85,13 +97,15 @@ if __name__ == "__main__":
     os.umask(0o077)
     with (runtime / "robin-speaking.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        avatar = Avatar(str(Path(__file__).with_name("robin-source.webp")),
-                        renderer=os.environ.get("ROBIN_RENDERER", "onnx-cuda"))
+        renderer = os.environ.get("ROBIN_RENDERER", "onnx-cuda")
+        avatar = Avatar(str(Path(__file__).with_name("robin-source.webp")), renderer=renderer)
         address.unlink(missing_ok=True)
         with RenderServer(str(address), Speak) as server:
             server.runtime = runtime
             server.avatar = avatar
             server.detector = FaceLandmarks()
+            fast = renderer == "onnx-cuda" and os.environ.get("ROBIN_FAST_RENDER", "1") != "0"
+            server.fast = FastFace(avatar) if fast else None
             original = avatar.kw["overall_ctrl_info"]
             # The pinned model uses vad_alpha to scale expressions around the source face.
             server.profiles = {False: original, True: {**original, "vad_alpha": .80}}

@@ -1,6 +1,46 @@
 "use strict";
 
 class RoomMedia {
+  static writerTimeLeft(lastVoiceAt, now) {
+    // Leave 1.15 s of the 3.5 s target for making and starting the voice.
+    return Math.max(0, Math.floor(lastVoiceAt + 2350 - now));
+  }
+
+  static ownWordsFirst(text, jobText, ownText = "") {
+    // The job page's own words first, then words added in the room, then the job's words: the 16-word limit keeps them.
+    const words = list => list.split(",").map(entry => entry.split("=")[0].trim())
+      .filter(word => /^[\p{L}\p{N}_.+#/ -]{1,40}$/u.test(word));
+    const own = new Set(words(ownText).map(word => word.toLowerCase()));
+    const jobWords = new Set(words(jobText).map(word => word.toLowerCase()));
+    const typed = words(text).filter((word, n, all) => all.findIndex(other => other.toLowerCase() === word.toLowerCase()) === n);
+    const isOwn = word => own.has(word.toLowerCase());
+    const isJob = word => jobWords.has(word.toLowerCase());
+    return [...typed.filter(isOwn), ...typed.filter(word => !isOwn(word) && !isJob(word)),
+      ...typed.filter(word => !isOwn(word) && isJob(word))];
+  }
+
+  static withOwnWords(savedText, ownText, jobText = "", savedOwnText = null) {
+    // Words saved on the job page after this practice was saved still reach the name check.
+    // Own words the practice already had stay as the user left them. An older save has no savedOwnText.
+    // A saved practice keeps at most 300 letters (checkpoints.py), so words at the end drop first.
+    // The room picks its 16 words later, own words first (ownWordsFirst).
+    const list = text => text.split(",").map(word => word.trim()).filter(Boolean);
+    const saved = list(savedText);
+    const own = list(ownText);
+    const hadOwn = list(savedOwnText ?? "").map(word => word.toLowerCase());
+    const jobOnly = list(jobText).filter(word => !own.includes(word));
+    // An empty box that had words was cleared on purpose (job and own words off), so it stays empty.
+    if (!saved.length && (jobOnly.length || hadOwn.length)) return "";
+    const names = saved.map(entry => entry.split("=")[0].trim().toLowerCase());
+    const missing = own.filter(word => !names.includes(word.toLowerCase()) && !hadOwn.includes(word.toLowerCase()));
+    const kept = [];
+    for (const entry of [...missing, ...saved]) {
+      if ([...kept, entry].join(", ").length > 300) break;
+      kept.push(entry);
+    }
+    return kept.join(", ");
+  }
+
   constructor(room, notice) {
     this.room = room;
     this.notice = notice;
@@ -8,6 +48,7 @@ class RoomMedia {
     this.micId = 0;
     this.cameraId = 0;
     this.moduleFailures = 0;
+    this.renderPace = 0;
     this.face = new RobinPortrait(room);
     this.video = room.querySelector(".speaking-robin");
   }
@@ -34,16 +75,18 @@ class RoomMedia {
       this.post(this.room.dataset.speak, payload, false, signal, {Accept:accept}));
   }
 
-  prepare(payload) {
+  prepare(payload, slot = "prepared", accept = "application/vnd.robin.turn") {
     if (this.room.dataset.fastTurns !== "1" || !this.canShowVideo() || !document.getElementById("sound")?.checked) return;
-    if (this.prepared?.key === JSON.stringify(payload)) return;
-    this.clearPrepared();
-    this.prepared = this.makeTurn(payload, "application/vnd.robin.turn");
+    if (this[slot]?.key === JSON.stringify(payload)) return;
+    this[slot]?.controller.abort();
+    this[slot] = this.makeTurn(payload, accept);
   }
 
   clearPrepared() {
     this.prepared?.controller.abort();
     this.prepared = null;
+    this.probe?.controller.abort();
+    this.probe = null;
   }
 
   async unlock() {
@@ -168,7 +211,9 @@ class RoomMedia {
         this.videoFrame = video.requestVideoFrameCallback(reveal);
         return;
       }
+      if (this.face.natural && player.buffer.duration - elapsed() < .55) return this.clearVideo();
       video.hidden = false;
+      if (this.face.natural) video.animate?.([{opacity:0}, {opacity:1}], {duration:90});
       this.room.dispatchEvent(new Event("interviewer-video-ready"));
     };
     video.onplaying = () => {
@@ -180,14 +225,16 @@ class RoomMedia {
     video.src = this.videoUrl;
   }
 
-  async speak(text, payload = {text}, startTurn = true) {
+  async speak(text, payload = {text}, startTurn = true, after) {
     this.stopVoice();
     const id = this.voiceId;
-    const next = () => {
-      if (startTurn && id === this.voiceId) this.room.dispatchEvent(new Event("interviewer-finished"));
+    const done = () => {
+      if (after) after();
+      else if (startTurn) this.room.dispatchEvent(new Event("interviewer-finished"));
     };
+    const next = () => { if (id === this.voiceId) done(); };
     if (!document.getElementById("sound").checked) {
-      if (this.room.dataset.handsfree === "1") queueMicrotask(next);
+      if (after || this.room.dataset.handsfree === "1") queueMicrotask(next);
       return;
     }
     this.speaking = true;
@@ -195,12 +242,19 @@ class RoomMedia {
     try {
       await this.unlock();
       if (id !== this.voiceId) return;
-      const wantsVideo = this.canShowVideo();
+      const key = JSON.stringify(payload);
+      const prepared = [this.prepared, this.probe, this.reaction].find(turn => turn?.key === key);
+      // A face video made slower than half the line's length would only show near its end.
+      // After one such video, new lines use sound only until the page loads again.
+      const tooSlow = !prepared && this.renderPace > .5;
+      const wantsVideo = this.canShowVideo() && !after && !tooSlow;
+      const asked = performance.now();
       const fast = wantsVideo && this.room.dataset.fastTurns === "1";
       let turn;
-      if (fast && this.prepared?.key === JSON.stringify(payload)) {
-        turn = this.prepared;
-        this.prepared = null;
+      if ((fast || after) && prepared) {
+        turn = prepared;
+        if (turn === this.prepared) this.prepared = null;
+        if (turn === this.probe) this.probe = null;
       } else {
         const accept = fast ? "application/vnd.robin.turn" : wantsVideo ? "video/webm" : "audio/wav";
         turn = this.makeTurn(payload, accept);
@@ -211,15 +265,13 @@ class RoomMedia {
       try {
         first = await turn.first;
       } catch (error) {
-        if (!fast || id !== this.voiceId) throw error;
+        if ((!fast && !prepared) || id !== this.voiceId) throw error;
         first = await (await this.post(this.room.dataset.speak, payload, false, turn.controller.signal)).blob();
       }
       if (id !== this.voiceId) return;
       if (turn.clip) {
         try {
-          await this.playVideo(turn.clip, id, () => {
-            if (startTurn) this.room.dispatchEvent(new Event("interviewer-finished"));
-          });
+          await this.playVideo(turn.clip, id, done);
           return;
         } catch {
           if (id !== this.voiceId) return;
@@ -267,11 +319,11 @@ class RoomMedia {
         }
         const previous = cues[cue-1], next = cues[cue+1];
         const held = elapsed-(cues[cue]?.at ?? elapsed);
-        const touching = (next?.shape === 3 && next.at-elapsed < 12) ||
+        const touching = (next?.shape === 3 && cues[cue+2] && next.at-elapsed < 12) ||
           (previous?.shape === 3 && cue > 1 && cues[cue].at-previous.at <= 160 && held < 22);
         const shape = this.face.natural && touching ? 3 : cues[cue]?.shape;
         this.face.talk(level, bands, this.audio.sampleRate / meter.fftSize, shape, firstWordLips,
-          {rms, elapsed, held, jaw:cues[cue]?.jaw, teeth:cues[cue]?.teeth, covered:cues[cue]?.covered, next});
+          {rms, elapsed, held, jaw:cues[cue]?.jaw, teeth:cues[cue]?.teeth, covered:cues[cue]?.covered, closedEnd:cues[cue]?.closedEnd, next});
       };
       const finish = () => {
         if (this.playing !== player) return;
@@ -282,7 +334,7 @@ class RoomMedia {
         player.disconnect();
         meter.disconnect();
         this.speechMeter = null;
-        this.status("Your turn");
+        this.status(after ? "Robin is speaking" : "Your turn");
         cancelAnimationFrame(this.frame);
         this.speaking = false;
         this.face.rest();
@@ -298,6 +350,8 @@ class RoomMedia {
       };
       player.start();
       turn.videoReady?.then(clip => {
+        // A very short line always looks slow, because the start cost is the same for every line.
+        if (clip && !prepared && buffer.duration >= 3) this.renderPace = (performance.now() - asked) / 1000 / buffer.duration;
         if (this.playing !== player) return;
         if (clip) this.joinVideo(clip, player, startedAt, voiceClock);
         else this.notice("Robin’s video is unavailable. You can still hear the question.");
@@ -314,7 +368,8 @@ class RoomMedia {
       if (id === this.voiceId) {
         this.stopVoice();
         this.notice("Sound is unavailable. Read the question or select Hear again.");
-        if (startTurn && this.room.dataset.handsfree === "1") this.room.dispatchEvent(new Event("interviewer-finished"));
+        if (after) after();
+        else if (startTurn && this.room.dataset.handsfree === "1") this.room.dispatchEvent(new Event("interviewer-finished"));
       }
     }
   }
@@ -329,6 +384,7 @@ class RoomMedia {
     }
     const rec = this.recording;
     if (rec && !finishing) {
+      rec.preview?.controller.abort();
       rec.cancelled = true;
       rec.controller.abort();
       if (rec.pending) rec.pending.then(() => this.discardLive(rec));
@@ -409,9 +465,11 @@ class RoomMedia {
     }
     const rec = {stream, continuous, keepClip:Boolean(document.getElementById("keep-clip")?.checked), chunks: [], count: 0, sent: 0, nextPart: 0,
       segments: [], replayParts: [], recordingId: crypto.randomUUID(), controller: new AbortController(), live: Boolean(this.room.dataset.live)};
-    const words = (useJobWords ? document.getElementById("terms")?.value || "" : "").split(",")
-      .map(entry => entry.split("=")[0].trim()).filter(word => /^[\p{L}\p{N}_.+#/ -]{1,40}$/u.test(word)).slice(0, 16);
+    const box = document.getElementById("terms");
+    const words = RoomMedia.ownWordsFirst(useJobWords ? box?.value || "" : "", box?.defaultValue || "",
+      box?.dataset.ownWords || "").slice(0, 16);
     rec.wordHeaders = {"X-Job-Words": encodeURIComponent(JSON.stringify(words))};
+    if (!useJobWords) rec.wordHeaders["X-Interview-Phase"] = "welcome";
     this.recording = rec;
     try {
       // A slow speaker clock can repeat or drop microphone samples. Give capture its own clock.
@@ -439,9 +497,22 @@ class RoomMedia {
       rec.flushed = new Promise(resolve => {
         rec.node.port.onmessage = ({data}) => {
           if (data === "done") return resolve();
+          if (data === "checked") {
+            if (rec.checkEnd === rec.lastVoiceAt && !rec.finishing && !rec.cancelled) {
+              rec.autoStopped = true;
+              queueMicrotask(autoStop);
+            }
+            rec.checkEnd = null;
+            return;
+          }
           if (rec.count < this.audio.sampleRate * 90) {
             rec.chunks.push(data);
             rec.count += data.length;
+            this.keepRecent(rec, data);
+            if (rec.finishing || rec.autoStopped) {
+              this.checkFinalSamples(rec, data);
+              return;
+            }
             if (document.getElementById("auto-turn")?.checked && !rec.finishing && !rec.autoStopped) {
               const rate = this.audio.sampleRate;
               // A soft syllable can last less than one microphone buffer.
@@ -454,6 +525,8 @@ class RoomMedia {
                 rec.noisePower = rec.noisePower === undefined ? power : .9 * rec.noisePower + .1 * power;
               }
               if (voicedUntil) {
+                rec.preview?.controller.abort();
+                rec.preview = null;
                 rec.voiced = (rec.voiced || 0) + data.length;
                 rec.lastSound = rec.count - data.length + voicedUntil;
                 rec.lastVoiceAt = performance.now() - 1000 * (data.length - voicedUntil) / rate;
@@ -461,16 +534,22 @@ class RoomMedia {
               } else if (continuous && !rec.started && rec.count - rec.lastSound > rate * .12) {
                 rec.voiced = 0;
               }
-              if (continuous && !rec.started && rec.chunks.length > 9) {
+              // Keep about one second before the start, so a short first word ("So", "I") stays in the answer.
+              if (continuous && !rec.started && rec.chunks.length > Math.ceil(this.audio.sampleRate / 2048)) {
                 const removed = rec.chunks.shift().length;
                 rec.count -= removed;
                 rec.lastSound = Math.max(0,(rec.lastSound || 0)-removed);
               }
               const quick = continuous && this.room.dataset.fastTurns === "1" && !document.getElementById("long-pauses")?.checked;
-              const quietSeconds = quick ? .8 : continuous ? 2.2 : 1.8;
-              if (rec.started && rec.count-rec.lastSound > rate * quietSeconds) {
-                rec.autoStopped = true;
-                queueMicrotask(autoStop);
+              const quietSeconds = quick ? 1.5 : continuous ? 3 : 1.8;
+              const quietFor = rec.count - rec.lastSound;
+              if (continuous && this.room.dataset.fastTurns === "1" && rec.started && !rec.preview &&
+                  quietFor > rate * .42 && this.room.dataset.dialogue)
+                this.prepareAnswer(rec);
+              if (rec.started && rec.checkEnd == null && quietFor > rate * quietSeconds &&
+                  this.turnIsOver(rec, quietFor / rate, quietSeconds)) {
+                rec.checkEnd = rec.lastVoiceAt;
+                rec.node.port.postMessage("check");
               }
             }
             const rate = this.audio.sampleRate;
@@ -490,6 +569,56 @@ class RoomMedia {
       if (this.recording === rec) this.cancelMic();
       throw error;
     }
+  }
+
+  keepRecent(rec, data) {
+    rec.recent ??= [];
+    rec.recentCount = (rec.recentCount || 0) + data.length;
+    rec.recent.push(data);
+    while (rec.recentCount - rec.recent[0].length >= this.audio.sampleRate * 8) rec.recentCount -= rec.recent.shift().length;
+  }
+
+  checkFinalSamples(rec, data) {
+    if (!rec.preview) return;
+    const rate = this.audio.sampleRate;
+    if (this.lastVoiceSample(data, Math.round(rate * .01), this.speechPowerLimit(rec, data, rate))) {
+      rec.preview.controller.abort();
+      rec.preview = null;
+    }
+  }
+
+  // Prepare a possible answer during a pause. Audio still goes to the mic until we commit.
+  prepareAnswer(rec) {
+    const preview = {at:rec.lastVoiceAt, controller:new AbortController()};
+    rec.preview = preview;
+    const pcm = this.pcm(rec.chunks);
+    const tail = this.readClip({...rec, controller:preview.controller}, pcm);
+    preview.text = Promise.all([...rec.segments, tail]).then(parts => {
+      const text = parts.filter(Boolean).join(" ");
+      if (text && !rec.cancelled && rec.preview === preview && !rec.finishing) {
+        this.room.dispatchEvent(new CustomEvent("voice-preview", {detail:{preview, text}}));
+      }
+      return text;
+    }).catch(() => "");
+  }
+
+  turnIsOver(rec, quietSeconds, normalPause) {
+    const url = this.room.dataset.turnEnd;
+    if (!rec.continuous) return true;
+    if (!url) return quietSeconds >= Math.max(2, normalPause);
+    const quick = normalPause < 3;
+    if (rec.turnCheck?.at !== rec.lastVoiceAt || !rec.turnCheck) {
+      const check = {at:rec.lastVoiceAt, chance:0};
+      rec.turnCheck = check;
+      fetch(url, {method:"POST", body:this.pcm(rec.recent), signal:rec.controller.signal,
+        headers:{"Content-Type":"application/octet-stream","X-Room-Token":this.room.dataset.token}})
+        .then(response => response.ok ? response.json() : {complete:0})
+        .then(result => { check.chance = result.complete; })
+        .catch(() => {});
+    }
+    const confident = rec.turnCheck.chance >= .85;
+    const hold = quick ? (confident ? 1.85 : 2.36) : (confident ? 3 : 5);
+    return quietSeconds >= hold;
   }
 
   shouldSplit(rec, data, rate) {
@@ -512,7 +641,7 @@ class RoomMedia {
     const floor = sorted[Math.floor(sorted.length * .1)];
     const strong = this.lastVoiceSample(data, windowSize, Math.min(.00022, Math.max(.000016, floor * 3)));
     if (strong) rec.lastStrong = rec.count - data.length + strong;
-    if (rec.started && rec.count >= rate * 2.5 && rec.quietSamples >= rate * .18) return true;
+    if (rec.started && rec.count >= rate * 5 && rec.quietSamples >= rate * .22) return true;
     const gap = rec.count >= rate * 12 ? .08 : .25;
     const boundary = rec.lastStrong ?? rec.lastSound;
     const quietFor = rec.count - boundary;
@@ -633,6 +762,13 @@ class RoomMedia {
     }
     try {
       const pcm = this.pcm(rec.chunks);
+      if (rec.autoStopped && rec.preview && rec.preview.at === rec.lastVoiceAt && !rec.segmentError) {
+        const ready = await rec.preview.text;
+        if (ready && !rec.cancelled && !rec.segmentError) {
+          Promise.resolve(rec.pending).then(() => this.discardLive(rec));
+          return ready;
+        }
+      }
       // Quiet speech and the final worklet buffer still belong to the answer.
       const silenceOnly = rec.segments.length && !new Int16Array(pcm).some(sample => sample !== 0);
       let tail = "";

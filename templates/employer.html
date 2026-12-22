@@ -9,7 +9,7 @@
 <script defer src="{{ url_for('static', filename='call.js') }}"></script>
 <script defer src="{{ url_for('static', filename='employer.js') }}"></script></head><body>
 {% macro token() %}<input type="hidden" name="token" value="{{ session.token }}">{% endmacro %}
-<header><div class="bar"><a class="brand" href="{{ url_for('home') }}">Robin · Employer room</a>
+<header><div class="bar"><a class="brand" href="{{ url_for('home') }}"><span class="mark" aria-hidden="true">R</span>Robin · Employer room</a>
 {% if session.reviewer or session.applicant %}<form method="post" action="{{ url_for('logout') }}">{{ token() }}<button class="light">Sign out</button></form>{% endif %}</div></header>
 <main><p class="company">Local rehearsal · Use made-up answers</p>
 {% if session.return_code and view in ('answer','report') and not staff %}
@@ -18,7 +18,8 @@
 {% if view == 'login' %}
 <h1>Open your interview room</h1>{% if message %}<p role="status">{{ message }}</p>{% endif %}<form class="panel practice" method="post" action="{{ url_for('login') }}">{{ token() }}
 <label for="code">Invite, return or reviewer code</label><input id="code" type="password" required name="code" maxlength="160" autocomplete="off">
-<button>Open room</button></form>
+<label class="check"><input id="show-code" type="checkbox"> Show code</label>
+<button>Open room</button><p class="access-help">Use the code from your invite. If you started before, use your return code.</p></form>
 {% elif view == 'desk' %}
 <h1>{{ who.company }} interviews</h1><p>Signed in as {{ who.name }}.</p>
 <div class="layout"><section class="panel"><h2>Hiring rounds</h2>
@@ -64,6 +65,7 @@
 <form id="responses" method="post" action="{{ url_for('save_answers') }}">{{ token() }}
 <input name="revision" type="hidden" value="{{ row.revision }}"><input name="draft_version" type="hidden" value="{{saved.version}}">
 {% for q in plan %}{% set n=loop.index0 %}{% set fields=saved.responses.get(n|string,{}) %}<section class="hiring-question" data-index="{{ n }}">
+<progress class="hiring-progress" aria-label="Current question" max="{{ plan|length }}" value="{{ loop.index }}"></progress>
 <p>Question {{ loop.index }} of {{ plan|length }} · {{ q.skill }}</p><h2 tabindex="-1">{{ q.question }}</h2>
 <label for="answer{{ n }}">Your answer</label><textarea id="answer{{ n }}" name="answer{{ n }}" rows="4" maxlength="4000">{{fields.answer|default('')}}</textarea>
 {% if q.follow %}<details class="follow-field"><summary>Follow-up · {{q.follow}}</summary><label for="reply{{n}}">Your follow-up answer</label><textarea id="reply{{n}}" name="follow{{n}}" maxlength="4000">{{fields.follow|default('')}}</textarea></details>{% endif %}
