@@ -6,6 +6,7 @@ import time
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -79,6 +80,23 @@ class KokoroSoundsTests(unittest.TestCase):
         silence = np.zeros(rate, dtype=np.float32)
         self.assertIs(kokoro_voice.without_long_silence(silence, timings)[0], silence)
 
+    def test_each_voice_uses_its_own_file_and_the_same_model(self):
+        voice = kokoro_voice.KokoroVoice.__new__(kokoro_voice.KokoroVoice)
+        voice.vocab, voice.other_styles, used = {"h": 1}, {}, []
+        voice.styles = np.zeros((5, 1, 256), dtype=np.float32)
+        voice.phonemizer = SimpleNamespace(phonemize=lambda _language, _text: [["h"]])
+
+        class Session:
+            def run(self, outputs, inputs):
+                used.append(float(inputs["style"][0, 0]))
+                return np.zeros((1, 2400), dtype=np.float32), np.array([[1, 1, 0]], dtype=np.float32)
+        voice.session = Session()
+        with patch.object(kokoro_voice, "voice_styles", side_effect=lambda name: np.ones((5, 1, 256), dtype=np.float32)) as read:
+            for name in (None, "am_michael", "am_michael", None):
+                list(voice.sentences("h", name))
+        self.assertEqual(used, [0, 1, 1, 0])
+        read.assert_called_once_with("am_michael")
+
     def test_a_two_vowel_sound_moves_the_mouth_twice(self):
         voice = kokoro_voice.KokoroVoice.__new__(kokoro_voice.KokoroVoice)
         voice.vocab = {"h": 1, "I": 2}
@@ -114,11 +132,12 @@ class FakeKokoro:
     def __init__(self, voice):
         self.voice = voice
 
-    def sentences(self, text):
+    def sentences(self, text, voice=None):
+        loudness = 0.1 if voice else 0.3
         for _ in text.split(". "):
             sounds = [PhonemeAlignment("^", (), 1200), PhonemeAlignment("m", (), 1200),
                       PhonemeAlignment("a", (), 2400), PhonemeAlignment("$", (), 1200)]
-            yield np.full(6000, 0.3, dtype=np.float32), sounds
+            yield np.full(6000, loudness, dtype=np.float32), sounds
 
 
 class VoiceSwitchTests(unittest.TestCase):
@@ -217,6 +236,7 @@ class VoiceSwitchTests(unittest.TestCase):
                 patch.dict(os.environ, {"INTERVIEW_VOICE": "kokoro"}):
             first = speech.speak(follow)
             self.assertIs(speech.speak(follow), first)
+            self.assertNotEqual(speech.speak(follow, "am_michael"), first)
 
 
 @unittest.skipUnless(kokoro_voice.available(), "Kokoro model files are not installed")

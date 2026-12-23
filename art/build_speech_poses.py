@@ -1,6 +1,7 @@
 """Build four stages of each jaw movement from the matching idle and open frames."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import cv2
@@ -150,7 +151,7 @@ def build(folder, output):
 
 
 if __name__ == "__main__":
-    folder = Path(__file__).resolve().parents[1] / "static/robin"
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "static/robin"
     with tempfile.TemporaryDirectory(dir=folder) as directory:
         output = Path(directory)
         build(folder, output)

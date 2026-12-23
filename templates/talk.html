@@ -1,28 +1,29 @@
-{% extends "base.html" %}{% from "call.html" import stage as video_stage %}{% block title %}Talk to Robin{% endblock %}{% block content %}
+{% extends "base.html" %}{% from "call.html" import figure_choice, stage as video_stage %}{% block title %}Talk to Robin{% endblock %}{% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='room.css') }}">
 <script defer src="{{ url_for('static', filename='robin.js') }}"></script>
 <script defer src="{{ url_for('static', filename='interview-turn.js') }}"></script>
 <script defer src="{{ url_for('static', filename='room-media.js') }}"></script>
+<script defer src="{{ url_for('static', filename='your-voice.js') }}"></script>
 <script defer src="{{ url_for('static', filename='open-mic.js') }}"></script>
 <script defer src="{{ url_for('static', filename='call.js') }}"></script>
 <script defer src="{{ url_for('static', filename='talk.js') }}"></script>
 <a class="back" href="{{ url_for('job', job_id=job.id) if job else url_for('home') }}">← {{ "Job overview" if job else "All jobs" }}</a>
 {% if job %}<p class="company">{{ job.company }} · {{ job.role }}</p>{% endif %}<h1>Talk to Robin</h1>
-<div id="room" class="call-room" data-open-mic="{{ 1 if config.OPEN_MIC else 0 }}" data-fast-turns="{{ 1 if config.FAST_TURNS else 0 }}" data-handsfree="{{ 1 if config.HANDS_FREE else 0 }}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}"
+<div id="room" class="call-room" {% if knows_voices() %}data-voice-numbers="{{ url_for('voice.numbers') }}" data-voice-keep="{{ url_for('voice.keep') }}" data-your-voice="{{ your_voice()|tojson|forceescape }}" {% endif %}{% if knows_voices() or your_voice() %}data-voice-forget="{{ url_for('voice.forget') }}" data-voice-saved="{{ 1 if your_voice() else 0 }}" {% endif %}data-open-mic="{{ 1 if config.OPEN_MIC else 0 }}" data-fast-turns="{{ 1 if config.FAST_TURNS else 0 }}" data-handsfree="{{ 1 if config.HANDS_FREE else 0 }}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}"
      data-token="{{ session.token }}" data-job="{{ job.id if job else '' }}" data-dialogue="{{ url_for('talk.answer') }}" data-talk-warm="{{ url_for('talk.warm') }}"
      data-opening="{{ url_for('talk.opening') }}" data-asked="{{ url_for('talk.asked') }}" data-quiet="{{ url_for('talk.quiet') }}" data-remember="{{ url_for('talk.keep') }}" data-forget="{{ url_for('talk.forget') }}"
-     data-warm="{{ url_for('room.warm') }}" data-speak="{{ url_for('room.speak') }}" data-hear="{{ url_for('room.hear', job_id=job.id if job else none) }}"
+     data-warm="{{ url_for('room.warm') }}" data-speak="{{ url_for('room.speak', figure=robin().name) }}" data-hear="{{ url_for('room.hear', job_id=job.id if job else none) }}"
      {% if config.TIMED_ENABLED %}data-live="{{ url_for('room.live', job_id=job.id if job else none) }}"{% endif %} data-worklet="{{ url_for('static', filename='mic-worklet.js') }}"{% if config.TURN_END %} data-turn-end="{{ url_for('room.turn_complete') }}"{% endif %}>
 <div class="call-grid">{{ video_stage(practice=True, title="AI friend and teacher", sound="Robin’s sound", video="Video call", face="Robin, a computer-made person") }}<section class="panel room-controls">
 <noscript><p>The call needs JavaScript.</p></noscript>
-<div id="setup"><h2>This is not an interview</h2>
+<div id="setup">{{ figure_choice(request.full_path) }}<h2>This is not an interview</h2>
 <p>Talk about anything. Or say “Teach me RAG” and Robin gives you a short lesson.</p>
-<p class="hint">Lesson facts come from checked notes. Her other words come from local AI and can be wrong.</p>
+<p class="hint">Lesson facts come from checked notes. {{ robin().his|capitalize }} other words come from local AI and can be wrong.</p>
 {% if jobs %}<form method="get" action="{{ url_for('talk.page') }}"><label for="talk-job">Get ready for a job <span>(optional)</span></label><select id="talk-job" name="job"><option value="">No job, just talk</option>{% for j in jobs %}<option value="{{ j.id }}"{% if job and j.id == job.id %} selected{% endif %}>{{ j.role }} · {{ j.company }}</option>{% endfor %}</select></form>{% endif %}
 <label class="check"><input type="checkbox" id="auto-turn"{% if config.HANDS_FREE %} checked{% endif %}> Hands-free talk</label>
 <label class="check"><input type="checkbox" id="long-pauses"> Give me more time between words</label>
 <label class="check"><input type="checkbox" id="remember" checked> Robin remembers our talks</label>
-<p class="hint">She keeps a few of your own sentences on this computer. You can delete them below. The sound is never saved.</p>
+<p class="hint">{{ robin().he|capitalize }} keeps a few of your own sentences on this computer. You can delete them below. The sound is never saved.</p>
 <button id="start">Start talking</button></div>
 <div id="talk" hidden><p id="lesson-place" class="company" hidden></p>
 <div id="talk-log" class="talk-log" role="log" aria-label="Your talk" tabindex="0"></div>

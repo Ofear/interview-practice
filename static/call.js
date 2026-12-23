@@ -75,14 +75,58 @@ class CallControls {
       this.paintMic();
       this.listenWhenReady();
     });
-    if (options.youSpeak && room.dataset.handsfree === "1" && room.dataset.openMic === "1")
+    if (options.youSpeak && room.dataset.handsfree === "1" && room.dataset.openMic === "1") {
       media.openMic = new OpenMic(media, () => this.robinHasTheTurn(), speech => options.youSpeak(speech));
+      if (room.dataset.voiceNumbers) this.followYourVoice();
+    }
+    if (room.dataset.voiceForget) this.offerToForgetVoice();
     new MutationObserver(() => this.caption()).observe(this.el("live-caption"), {
       subtree: true,
       childList: true,
       attributes: true,
     });
     window.addEventListener("pagehide", () => this.stopTest());
+  }
+  // Robin knows your voice during this call. You can keep it for the next call, or correct her.
+  followYourVoice() {
+    const voice = this.media.yourVoice = new YourVoice(this.media), room = this.room;
+    let isSaved = voice.isKnown;
+    const show = () => { this.el("keep-voice").hidden = !voice.isKnown || isSaved; };
+    this.el("keep-voice").onclick = async () => {
+      try {
+        await this.media.post(room.dataset.voiceKeep, {numbers:voice.numbers, power:voice.power});
+        isSaved = voice.isSaved = true;
+        this.el("forget-voice").hidden = false;
+        this.media.notice("Robin will know your voice in the next call.");
+      } catch { this.media.notice("This did not work. Try again."); }
+      show();
+    };
+    this.el("that-was-me").onclick = () => {
+      this.el("that-was-me").hidden = true;
+      isSaved = false;
+      voice.forget();
+      this.media.notice("Sorry. Please say it again. Robin learns your voice now.");
+    };
+    room.addEventListener("your-voice", show);
+    room.addEventListener("other-voice", () => {
+      this.el("that-was-me").hidden = false;
+      this.media.notice("Robin hears another person and waits for you.");
+    });
+    room.addEventListener("voice-deleted", () => { isSaved = false; voice.forget(); });
+    show();
+  }
+
+  // You can delete a saved voice also when the voice check is switched off.
+  offerToForgetVoice() {
+    this.el("forget-voice").hidden = this.room.dataset.voiceSaved !== "1";
+    this.el("forget-voice").onclick = async () => {
+      try {
+        await this.media.post(this.room.dataset.voiceForget, {});
+        this.el("forget-voice").hidden = true;
+        this.room.dispatchEvent(new Event("voice-deleted"));
+        this.media.notice("Your voice is deleted.");
+      } catch { this.media.notice("This did not work. Try again."); }
+    };
   }
   get handsFree() {
     return this.room.dataset.handsfree === "1" && Boolean(this.el("auto-turn")?.checked);

@@ -66,3 +66,19 @@ You can run it as a systemd user service, for example `robin-speaking-flashhead.
 The two switches must match: `INTERVIEW_FACE` picks the stock clips, and the running service picks the face for new lines. If a FlashHead stock clip is missing, the room plays the Ampixa clip for that line. The FlashHead worker answers with `X-Robin-Face: flashhead`; the `--flashhead` rebuild stops when that header is missing, so it never writes Ampixa clips into the FlashHead folder.
 
 Switch back to the Ampixa face: set `INTERVIEW_FACE=ampixa` on the room services, then run `systemctl --user disable robin-speaking-flashhead.service` and `systemctl --user enable --now robin-speaking-avatar.service` (starting one face service stops the other).
+
+## The man
+
+Robin has a second look, a man. His files are in `static/robin/man` and `art/robin-man-source.webp`. He uses the same call page, the same face worker and Kokoro's `am_michael` voice. The page offers him only when his film and his voice are on the computer.
+
+His portrait is also a made-up person. The prompt is in `robin-man-prompt.txt`, with the same picture model as above (1152 × 704, seed 42, eight steps, CFG 1). His face is moved to the same place as Robin's, because the mouth poses use fixed places. His idle film copies the movements of Robin's film:
+
+```sh
+py="$HOME/.local/share/avatar-interview/ampixa/venv/bin/python"
+"$py" art/align_portrait.py art/robin-source.webp /tmp/man.png art/robin-man-source.webp
+"$py" art/animate_from_film.py static/robin/robin.webm art/robin-source.webp art/robin-man-source.webp /tmp/man-frames
+"$py" art/pack_robin.py /tmp/man-frames static/robin/man
+"$py" art/build_speech_poses.py static/robin/man
+systemctl --user restart robin-speaking-flashhead.service
+python art/make_followup_videos.py --kokoro --figure man
+```

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block content %}
+{% extends "base.html" %}{% from "call.html" import figure_choice %}{% block content %}
 <div class="workspace-heading">
 <h1>Interview practice</h1>
 <p>Add a role or pick a saved job. Robin will build your interview from the job details.</p>
@@ -21,11 +21,11 @@
 </form>
 <aside class="library">
 {% if config.ROOM_ENABLED and config.TALK %}<p><a class="button" href="{{ url_for('talk.page') }}">Talk to Robin →</a></p>
-<p class="hint">Talk about anything, or let her teach you before an interview.</p>
+<p class="hint">Talk about anything, or let {{ robin().him }} teach you before an interview.</p>
 {% endif %}{% if config.ROOM_ENABLED and config.HUMAN_AVATAR %}
-<figure class="preview"><img src="{{ url_for('static', filename='robin/robin.webp') }}" width="960" height="576" alt="">
+<figure class="preview"><img src="{{ url_for('static', filename=robin().folder ~ '/robin.webp') }}" width="960" height="576" alt="">
 <figcaption><strong>Robin</strong> AI interviewer</figcaption></figure>
-{% endif %}
+{{ figure_choice() }}{% endif %}
 <h2>Saved jobs <span class="item-count">{{ jobs|length }}</span></h2>
 {% if jobs|length > 3 %}
 <input type="search" id="job-filter" placeholder="Find a company or role" aria-label="Find a company or role">

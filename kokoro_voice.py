@@ -67,20 +67,25 @@ class KokoroVoice:
         self.session = onnxruntime.InferenceSession(model.SerializeToString(), settings,
                                                     providers=["CPUExecutionProvider"])
         self.vocab = json.loads((root / "tokenizer.json").read_text())["model"]["vocab"]
-        self.styles = np.fromfile(root / "voices" / f"{voice}.bin", dtype=np.float32).reshape(-1, 1, 256)
+        self.styles = voice_styles(voice)
+        self.other_styles = {}
         self.phonemizer = EspeakPhonemizer()
 
-    def sentences(self, text):
-        """Each sentence as (audio samples as float, list of Sound)."""
+    def sentences(self, text, voice=None):
+        """Each sentence as (audio samples as float, list of Sound). The model is the same for all voices."""
+        if voice and voice not in self.other_styles:
+            self.other_styles[voice] = voice_styles(voice)
+        styles = self.other_styles[voice] if voice else self.styles
         for sounds in self.phonemizer.phonemize("en-us", text):
             tokens = [token for token in kokoro_tokens(sounds) if token[0] in self.vocab]
             for part in parts(tokens):
                 if any(symbol.strip() for symbol, _ in part):
-                    yield self.say(part)
+                    yield self.say(part, styles)
 
-    def say(self, tokens):
+    def say(self, tokens, styles=None):
         ids = [0, *(self.vocab[symbol] for symbol, _ in tokens), 0]
-        style = self.styles[min(len(tokens), len(self.styles) - 1)]
+        styles = self.styles if styles is None else styles
+        style = styles[min(len(tokens), len(styles) - 1)]
         audio, steps = self.session.run(None, {"input_ids": np.array([ids], dtype=np.int64), "style": style,
                                                "speed": np.array([1.0], dtype=np.float32)})
         mouths = [("^",), *(mouth for _, mouth in tokens), ("$",)]
@@ -91,6 +96,10 @@ class KokoroVoice:
                 part = samples // len(shapes) + (samples % len(shapes) if index == 0 else 0)
                 timings.append(PhonemeAlignment(shape, (), part))
         return without_long_silence(audio.ravel(), timings)
+
+
+def voice_styles(voice):
+    return np.fromfile(model_dir() / FOLDER / "voices" / f"{voice}.bin", dtype=np.float32).reshape(-1, 1, 256)
 
 
 def without_long_silence(audio, timings):

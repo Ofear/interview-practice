@@ -46,7 +46,7 @@ def box_words(words, limit=300):
     return kept
 
 
-def room_routes(open_job, small_voice_model=False):
+def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name": "woman"}):
     bp = Blueprint("room", __name__)
     speech = Speech()
     reader = JobWordReader()
@@ -268,7 +268,7 @@ def room_routes(open_job, small_voice_model=False):
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:
             abort(400)
         try:
-            return interviewer_speech(speech, text)
+            return interviewer_speech(speech, text, figure(request.args.get("figure"))["name"])
         except Exception as exc:
             current_app.logger.warning("Speech output unavailable (%s)", type(exc).__name__)
             return jsonify(error="Sound is unavailable. The question is on screen."), 503

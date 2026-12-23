@@ -18,7 +18,7 @@ import wave
 
 import numpy as np
 
-SOURCE = Path(__file__).with_name("robin-source.webp")
+SOURCES = {"woman": Path(__file__).with_name("robin-source.webp"), "man": Path(__file__).with_name("robin-man-source.webp")}
 MODELS = Path(os.environ.get("FLASHHEAD_MODELS", Path.home() / ".local/share/avatar-interview/flashhead/models"))
 CODEC = ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "7", "-pix_fmt", "yuv420p",
          "-row-mt", "1", "-crf", "24", "-b:v", "0", "-c:a", "libopus", "-b:a", "64k"]
@@ -70,11 +70,16 @@ class Face:
         from flash_head.inference import get_base_data, get_infer_params, get_pipeline
         self.pipeline = get_pipeline(world_size=1, ckpt_dir=str(MODELS / "SoulX-FlashHead-1_3B"),
                                      wav2vec_dir=str(MODELS / "wav2vec2-base-960h"), model_type="lite")
-        get_base_data(self.pipeline, cond_image_path_or_dir=str(SOURCE), base_seed=42, use_face_crop=False)
+        photos = {name: Image.open(path).convert("RGB") for name, path in SOURCES.items() if path.is_file()}
+        # The model reads a folder of PNG files and names each person after the file.
+        with tempfile.TemporaryDirectory() as folder:
+            for name, photo in photos.items():
+                photo.save(Path(folder) / f"{name}.png")
+            get_base_data(self.pipeline, cond_image_path_or_dir=folder, base_seed=42, use_face_crop=False)
         self.params = get_infer_params()
-        self.photo = np.asarray(Image.open(SOURCE).convert("RGB"))
+        self.photos = {name: np.asarray(photo) for name, photo in photos.items()}
 
-    def frames(self, samples, rate):
+    def frames(self, samples, rate, figure):
         """Yield full-size frames for the voice, piece by piece."""
         import librosa
         import torch
@@ -86,18 +91,18 @@ class Face:
         speech = np.concatenate([speech, np.zeros(-len(speech) % step, dtype=speech.dtype)])
         recent = np.zeros(p["sample_rate"] * p["cached_audio_duration"], dtype=np.float32)
         end = p["cached_audio_duration"] * p["tgt_fps"]
-        self.pipeline.reset_person_name()
+        self.pipeline.reset_person_name(figure)
         for piece in speech.reshape(-1, step):
             recent = np.concatenate([recent[len(piece):], piece])
             embedding = get_audio_embedding(self.pipeline, recent, end - p["frame_num"], end)
             with torch.no_grad():
                 video = run_pipeline(self.pipeline, embedding)[motion:].cpu().numpy().astype(np.uint8)
             for face in video:
-                yield place_face(self.photo, face)
+                yield place_face(self.photos[figure], face)
 
-    def render(self, wav, target, ffmpeg):
+    def render(self, wav, target, ffmpeg, figure="woman"):
         samples, rate = read_wav(wav)
-        height, width = self.photo.shape[:2]
+        height, width = self.photos[figure].shape[:2]
         with tempfile.TemporaryDirectory(dir=target.parent) as folder:
             sound = Path(folder) / "voice.wav"
             sound.write_bytes(wav)
@@ -107,7 +112,7 @@ class Face:
                  *CODEC, "-shortest", str(target)], stdin=subprocess.PIPE)
             try:
                 needed = frame_count(len(samples), rate, self.params["tgt_fps"])
-                for frame in islice(self.frames(samples, rate), needed):
+                for frame in islice(self.frames(samples, rate, figure), needed):
                     encoder.stdin.write(frame.tobytes())
                 encoder.stdin.close()
                 if encoder.wait(timeout=30):
@@ -125,6 +130,9 @@ class RenderServer(ThreadingMixIn, UnixStreamServer):
 class Speak(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/speak":
+            return self.send_error(404)
+        figure = self.headers.get("X-Robin-Figure", "woman")
+        if figure not in self.server.face.photos:
             return self.send_error(404)
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -151,7 +159,7 @@ class Speak(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(dir=self.server.runtime) as folder:
                 web = Path(folder) / "face.webm"
                 started = time.monotonic()
-                self.server.face.render(wav, web, self.server.ffmpeg)
+                self.server.face.render(wav, web, self.server.ffmpeg, figure)
                 data = web.read_bytes()
                 print(f"Rendered {len(wav)} bytes of voice in {time.monotonic() - started:.1f} s", flush=True)
         except Exception as exc:
@@ -162,6 +170,7 @@ class Speak(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "video/webm")
         self.send_header("X-Robin-Face", "flashhead")
+        self.send_header("X-Robin-Figure", figure)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

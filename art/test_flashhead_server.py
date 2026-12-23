@@ -29,9 +29,11 @@ class UnixConnection(http.client.HTTPConnection):
 class FakeFace:
     def __init__(self):
         self.calls = []
+        self.photos = {"woman": None, "man": None}
 
-    def render(self, wav, target, ffmpeg):
+    def render(self, wav, target, ffmpeg, figure):
         self.calls.append(wav)
+        self.figure = figure
         target.write_bytes(b"\x1a\x45\xdf\xa3 video")
 
 
@@ -95,11 +97,12 @@ class WorkerTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
-    def post(self, body, path="/speak"):
+    def post(self, body, path="/speak", figure=None):
         connection = UnixConnection(self.address)
-        connection.request("POST", path, body, {"Content-Type": "audio/wav"})
+        connection.request("POST", path, body, {"Content-Type": "audio/wav", **({"X-Robin-Figure": figure} if figure else {})})
         reply = connection.getresponse()
         self.face_header = reply.getheader("X-Robin-Face")
+        self.figure_header = reply.getheader("X-Robin-Figure")
         self.retry_header = reply.getheader("Retry-After")
         return reply.status, reply.read()
 
@@ -109,6 +112,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.face_header, "flashhead")
         self.assertTrue(data.startswith(b"\x1a\x45\xdf\xa3"))
         self.assertEqual(self.server.face.calls, [silent_wav()])
+
+    def test_shows_the_person_that_was_asked_for(self):
+        for asked, shown in ((None, "woman"), ("man", "man")):
+            self.assertEqual(self.post(silent_wav(), figure=asked)[0], 200)
+            self.assertEqual((self.server.face.figure, self.figure_header), (shown, shown))
+        self.server.face.photos = {"woman": None}
+        self.assertEqual(self.post(silent_wav(), figure="man")[0], 404)
+        self.assertEqual(len(self.server.face.calls), 2)
 
     def test_rejects_what_is_not_a_wav(self):
         self.assertEqual(self.post(b"x" * 100)[0], 400)
@@ -142,14 +153,14 @@ class StubFace(Face):
     """The real render and encoder, with plain frames instead of the model."""
     def __init__(self, frames=40, broken=False):
         self.params = {"tgt_fps": 25}
-        self.photo = np.zeros((576, 960, 3), dtype=np.uint8)
+        self.photos = {"woman": np.zeros((576, 960, 3), dtype=np.uint8)}
         self.count, self.broken = frames, broken
 
-    def frames(self, samples, rate):
+    def frames(self, samples, rate, figure):
         for number in range(self.count):
             if self.broken and number == 5:
                 raise RuntimeError("model failed")
-            yield self.photo
+            yield self.photos[figure]
 
 
 class RenderTests(unittest.TestCase):

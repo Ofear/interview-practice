@@ -20,6 +20,7 @@ from employer_progress import SCHEMA as PROGRESS_SCHEMA, STAGES, issue, load_pro
 from live_words import LiveWords
 from job_words import JobWordReader, terms_for
 from room import PCM_LIMIT
+from figures import DEFAULT, FIGURES
 from speaking_avatar import interviewer_speech
 from room_engine import Speech
 
@@ -66,6 +67,7 @@ def purge(database):
 
 def create_employer_app(database):
     app = Flask(__name__)
+    app.jinja_env.globals["robin"] = lambda: FIGURES[DEFAULT]
     app.config.update(TRUSTED_HOSTS=["127.0.0.2"], SESSION_COOKIE_NAME="avatar_employer",
                       SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=2_000_000, MAX_FORM_MEMORY_SIZE=2_000_000, WORK_SAMPLES=os.getenv("INTERVIEW_WORK_SAMPLES", "1") != "0",
                       HANDS_FREE=os.getenv("INTERVIEW_HANDS_FREE", "1") != "0",

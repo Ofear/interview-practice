@@ -483,16 +483,16 @@ class Speech:
         parts.append(json.loads(decoder.FinalResult())["text"])
         return " ".join(filter(None, parts))
 
-    def speak(self, text):
+    def speak(self, text, voice=None):
         from piper import SynthesisConfig
         from piper.voice import PhonemeAlignment
         with self.output_lock:
-            if text in self.prepared_audio:
-                return self.prepared_audio[text]
-            if uses_kokoro():
-                result = self.kokoro_audio(text)
+            if (text, voice) in self.prepared_audio:
+                return self.prepared_audio[text, voice]
+            if uses_kokoro(voice):
+                result = self.kokoro_audio(text, voice)
                 if any(text == follow for follow, _ in FOCUS.values()):
-                    self.prepared_audio[text] = result
+                    self.prepared_audio[text, voice] = result
                 return result
             if self.voice is None:
                 self.voice = load_voice()
@@ -512,10 +512,10 @@ class Speech:
                     sounds.extend(first_sound_alignment(pcm, sentence.phoneme_alignments or []))
             result = add_mouth_cues(audio.getvalue(), sounds, rate)
             if any(text == follow for follow, _ in FOCUS.values()):
-                self.prepared_audio[text] = result
+                self.prepared_audio[text, voice] = result
             return result
 
-    def kokoro_audio(self, text):
+    def kokoro_audio(self, text, voice=None):
         if self.kokoro is None:
             self.kokoro = KokoroVoice(kokoro_voice_name())
         audio = io.BytesIO()
@@ -523,7 +523,7 @@ class Speech:
         with wave.open(audio, "wb") as target:
             target.setparams((1, 2, KOKORO_RATE, 0, "NONE", ""))
             spoken = re.sub(r"\bAPI\b", "A-P-I", text).replace(" · ", ", ")
-            for index, (samples, timings) in enumerate(self.kokoro.sentences(spoken)):
+            for index, (samples, timings) in enumerate(self.kokoro.sentences(spoken, voice)):
                 if index:
                     pause = round(KOKORO_RATE * .14)
                     target.writeframes(bytes(pause * 2))
@@ -538,5 +538,5 @@ def kokoro_voice_name():
     return os.getenv("INTERVIEW_KOKORO_VOICE", "af_heart")
 
 
-def uses_kokoro():
-    return os.getenv("INTERVIEW_VOICE", "kokoro") == "kokoro" and kokoro_available(kokoro_voice_name())
+def uses_kokoro(voice=None):
+    return os.getenv("INTERVIEW_VOICE", "kokoro") == "kokoro" and kokoro_available(voice or kokoro_voice_name())

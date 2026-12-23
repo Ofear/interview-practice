@@ -117,3 +117,6 @@ main:has(#code) .practice {padding:clamp(20px,4vw,38px)}
 .progress-time.stopped::before { animation: none; }
 @keyframes progress-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .progress-time::before { animation: none; border-right-color: currentColor; } }
+.figure-choice {display:flex;gap:8px;margin:0 0 18px}
+.figure-choice button {background:#fff;color:var(--green);border:1px solid var(--line)}
+.figure-choice [aria-pressed=true] {background:var(--green);color:#fff}

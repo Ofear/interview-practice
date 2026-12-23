@@ -17,10 +17,12 @@ from waitress import serve
 from job_link import LinkError, read_job_link
 from job_words import clean_words
 from interview_rounds import KINDS, add_round, ensure_rounds, has_saved_answers, init_rounds, replace_rounds
+from figures import figure_routes
 from checkpoints import MAX_BYTES, checkpoint_routes, init_checkpoints
 from question_plan import PLAN_VERSION, PlanError, plan_id
 from research import build_pack
 from room import PCM_LIMIT, box_words, room_routes
+from voice_match import voice_routes
 from talk_memory import init_talk_memory
 from talk_room import talk_routes
 import progress
@@ -34,6 +36,7 @@ def create_app(database=None, web_enabled=None):
                       WORK_SAMPLES=os.getenv("INTERVIEW_WORK_SAMPLES", "1") != "0",
                       HANDS_FREE=os.getenv("INTERVIEW_HANDS_FREE", "1") != "0",
                       OPEN_MIC=os.getenv("INTERVIEW_OPEN_MIC", "1") != "0",
+                      YOUR_VOICE=os.getenv("INTERVIEW_YOUR_VOICE", "1") != "0",
                       HUMAN_AVATAR=os.getenv("INTERVIEW_HUMAN_AVATAR", "1") != "0",
                       TECHNICAL_ROUNDS=os.getenv("INTERVIEW_TECHNICAL_ROUNDS", "1") != "0",
                       FULL_PHASES=os.getenv("INTERVIEW_FULL_PHASES", "1") != "0",
@@ -92,7 +95,7 @@ def create_app(database=None, web_enabled=None):
         if request.method == "POST":
             if request.endpoint == "checkpoints.checkpoint":
                 request.max_content_length = MAX_BYTES
-            if request.endpoint in ("room.hear", "room.live", "room.turn_complete"):
+            if request.endpoint in ("room.hear", "room.live", "room.turn_complete", "voice.numbers"):
                 request.max_content_length = PCM_LIMIT
             if request.headers.get("Origin") and request.headers["Origin"] != request.host_url.rstrip("/"):
                 abort(403)
@@ -333,11 +336,13 @@ def create_app(database=None, web_enabled=None):
             db().execute("DELETE FROM jobs WHERE id = ?", (job_id,))
         return redirect(url_for("home"), 303)
 
-    room, coach = room_routes(open_room_job, app.config["SPOKEN_MODEL"])
+    robin = figure_routes(app, db)
+    room, coach = room_routes(open_room_job, app.config["SPOKEN_MODEL"], robin)
     app.register_blueprint(room)
     app.register_blueprint(checkpoint_routes(db, open_room_job))
     talk, talk_model = talk_routes(db, open_job, box_words)
     app.register_blueprint(talk)
+    app.register_blueprint(voice_routes(app, db))
     app.extensions["room_coach"] = coach
     app.extensions["talk_coach"] = talk_model
     return app

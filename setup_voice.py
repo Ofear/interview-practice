@@ -52,6 +52,7 @@ KOKORO_FILES = (
     ("model.onnx", "onnx/model.onnx", "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"),
     ("tokenizer.json", "tokenizer.json", "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34"),
     ("voices/af_heart.bin", "voices/af_heart.bin", "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"),
+    ("voices/am_michael.bin", "voices/am_michael.bin", "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"),
 )
 
 ASSETS = (
@@ -74,6 +75,12 @@ ASSETS = (
 SPOKEN_QWEN = ("spoken-qwen3.5-2b.gguf", "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/"
                "f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
                "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223")
+
+VOICE_MODEL_FILE = "speaker-resnet34/model.onnx"
+VOICE_MODEL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+               "wespeaker_en_voxceleb_resnet34_LM.onnx")
+VOICE_MODEL_SHA = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+
 
 def install_language_model(root, url, checksum):
     size = 4_471_601_792
@@ -201,4 +208,7 @@ if __name__ == "__main__":
             install_kokoro(root)
         if (os.getenv("INTERVIEW_SPOKEN_FILE") or SPOKEN_QWEN[0]) == SPOKEN_QWEN[0]:
             install(root, *SPOKEN_QWEN)
+        if os.getenv("INTERVIEW_YOUR_VOICE", "1") != "0":
+            (root / VOICE_MODEL_FILE).parent.mkdir(mode=0o700, exist_ok=True)
+            install(root, VOICE_MODEL_FILE, VOICE_MODEL, VOICE_MODEL_SHA)
     print(f"Local room models ready in {root}.")

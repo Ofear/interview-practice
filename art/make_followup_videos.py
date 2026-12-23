@@ -13,13 +13,15 @@ sys.path.insert(0, str(root))
 from room_engine import LocalConnection, Speech, uses_kokoro
 
 
-def render(wav, natural, script=None, face=None):
+def render(wav, natural, script=None, face=None, figure="woman"):
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     headers = {"Content-Type": "audio/wav"}
     if natural:
         headers["X-Robin-Motion"] = "natural"
         if script:
             headers["X-Robin-Script"] = json.dumps(script)
+    if figure != "woman":
+        headers["X-Robin-Figure"] = figure
     deadline = time.monotonic() + 90
     while True:
         conn = LocalConnection(runtime / "robin-speaking.sock", timeout=90)
@@ -41,18 +43,19 @@ def render(wav, natural, script=None, face=None):
         time.sleep(1)
 
 
-def build_kokoro():
+def build_kokoro(figure):
     """The stock clips again with the Kokoro voice and the FlashHead face, so one call has one voice."""
+    from figures import FIGURES, voice_of
     from speaking_avatar import FIXED_CLIPS
 
     os.environ["INTERVIEW_VOICE"] = "kokoro"
-    if not uses_kokoro():
+    if not uses_kokoro(voice_of(figure)):
         raise SystemExit("The Kokoro voice files are missing. Run setup_voice.py first.")
     voice = Speech()
     for line, relative in FIXED_CLIPS.items():
-        target = root / "static/robin/kokoro" / relative
+        target = root / "static" / FIGURES[figure]["folder"] / "kokoro" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = render(voice.speak(line), True, line, "flashhead")
+        data = render(voice.speak(line, voice_of(figure)), True, line, "flashhead", figure)
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             pending = Path(staging) / target.name
             pending.write_bytes(data)
@@ -100,8 +103,11 @@ if __name__ == "__main__":
     parser.add_argument("--natural", action="store_true", help="Rebuild calmer versions from the stock audio.")
     parser.add_argument("--flashhead", action="store_true", help="Rebuild the clips with the FlashHead worker.")
     parser.add_argument("--kokoro", action="store_true", help="Make the clips with the Kokoro voice and FlashHead.")
+    parser.add_argument("--figure", default="woman", choices=["woman", "man"], help="Works only with --kokoro.")
     options = parser.parse_args()
+    if options.figure != "woman" and not options.kokoro:
+        parser.error("--figure needs --kokoro")
     if options.kokoro:
-        build_kokoro()
+        build_kokoro(options.figure)
     else:
         build(options.natural, options.flashhead)

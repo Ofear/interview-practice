@@ -13,7 +13,7 @@
 <select name="exercise" disabled>{% for key, name in items %}<option value="{{key}}">{{name}}</option>{% endfor %}</select>
 </label>
 {% endfor %}
-<details id="question-picker"><summary>Pick questions from this job</summary><p>Leave these empty for new AI questions about your round.</p>{% for question in pack.questions %}<label class="check"><input type="checkbox" name="question" value="{{loop.index0}}"> {{question.text}}</label>{% endfor %}</details><p class="hint">Robin will use the round name and job post.{% if config.WEB_ENABLED and pack.online %} She will check the web again using the company and role.{% endif %}</p><button>Add round</button><p role="status"></p></form></details></section>{% endif %}<h2>All job questions</h2>
+<details id="question-picker"><summary>Pick questions from this job</summary><p>Leave these empty for new AI questions about your round.</p>{% for question in pack.questions %}<label class="check"><input type="checkbox" name="question" value="{{loop.index0}}"> {{question.text}}</label>{% endfor %}</details><p class="hint">Robin will use the round name and job post.{% if config.WEB_ENABLED and pack.online %} {{ robin().he|capitalize }} will check the web again using the company and role.{% endif %}</p><button>Add round</button><p role="status"></p></form></details></section>{% endif %}<h2>All job questions</h2>
 <a class="button" href="{{ url_for('practice', job_id=job.id, number=1) }}">Practise in writing →</a>
 {% if pack.questions|length > 4 %}<input id="question-filter" type="search" aria-label="Find a practice question" placeholder="Find a question by word or topic">
 <p id="no-questions" role="status" hidden>No questions match. Try a different word.</p>{% endif %}
