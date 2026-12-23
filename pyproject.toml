@@ -1,7 +1,7 @@
 [project]
-name = "avatar-interview-practice"
+name = "robin-interview-partner"
 version = "0.1.0"
-description = "Local company interview practice"
+description = "An AI interview partner with a voice and a face, on your own computer"
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = [

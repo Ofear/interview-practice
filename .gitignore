@@ -26,10 +26,12 @@ __pycache__/
 models/
 checkpoints/
 recordings/
-# stock voice clips (build with art/make_followup_videos.py)
-static/robin/welcome.webm
-static/robin/followups/
-static/robin/natural/
-static/robin/kokoro/
-static/robin/flashhead/
-static/robin/man/kokoro/
+# stock voice clips (build with face/tools/make_followup_videos.py)
+robin/static/robin/welcome.webm
+robin/static/robin/followups/
+robin/static/robin/natural/
+robin/static/robin/kokoro/
+robin/static/robin/flashhead/
+robin/static/robin/man/kokoro/
+# private recordings for the speech tests
+tests/speech/sounds/

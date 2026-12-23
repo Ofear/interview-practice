@@ -1,6 +1,0 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Interview practice{% endblock %}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"><script defer src="{{ url_for('static', filename='forms.js') }}"></script>
-</head><body{% if config.PROGRESS %} data-progress="1"{% endif %}><header><div class="bar"><a class="brand" href="{{ url_for('home') }}"><span class="mark" aria-hidden="true">R</span>Robin</a><span class="local">Private workspace</span></div></header>
-<main>{% block content %}{% endblock %}</main></body></html>

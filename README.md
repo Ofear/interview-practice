@@ -6,99 +6,70 @@ Robin is an AI interviewer with a voice and a face. She asks questions about the
 
 - **Interview:** questions from your job post, follow-ups from your own words, coding and system design exercises.
 - **Talk to Robin:** free talk on any topic, and short lessons with checked notes.
+- **A real conversation:** you can interrupt her. She learns your voice and ignores most of what other people in the room say.
+- **Two looks:** a woman and a man, each with their own face and voice.
 - **Private:** speech, language models and voice run on your computer. Only the search for interview reports, a job link you paste and the setup downloads use the internet.
 
 Robin is a computer-made person. She is not a real recruiter, and she can be wrong.
 
 ## Run it
 
-You need [uv](https://docs.astral.sh/uv/). It works on Linux x86-64. Run from this folder:
+You need Linux x86-64 and [uv](https://docs.astral.sh/uv/). Run this in the project folder:
 
 ```sh
-uv run --locked python setup_voice.py   # once: voice, speech and language models, about 12 GB on disk
-uv run --locked python app.py
+uv run --locked python -m robin.setup_models   # once: about 12 GB of voice, speech and language models
+uv run --locked python -m robin
 ```
 
-Open [the local app](http://127.0.0.1:8765). The models are required for interviews, because Robin writes the questions on your computer. Without them only the short lessons in **Talk to Robin** work, in writing.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
-An NVIDIA card makes everything faster. On a processor alone, writing the first questions takes minutes. Robin's moving face needs a separate program; [art/README.md](art/README.md) shows the setup. Without it, a lighter portrait moves with her voice.
+- Interviews need the models, because Robin writes the questions on your computer. Without them only the short lessons in **Talk to Robin** work, in writing.
+- An NVIDIA card makes everything faster. On a processor alone, writing the first questions takes minutes.
+- Robin's moving face needs a separate program. See [face/README.md](face/README.md). Without it, a lighter portrait moves with her voice.
 
-Use `INTERVIEW_PORT` to choose a different port. Run `uv run --locked python -m unittest -v` for the Python tests and `node --test test_*.js` for the browser code. The face worker has its own tests in `art/`; run them with the worker's Python (`python -m unittest` in that folder).
+## Guides
 
-## Your interview rounds
+| Guide | What is in it |
+|---|---|
+| [Interviews](docs/interviews.md) | Rounds, the call, exercises, the report and saved practice |
+| [Talk to Robin](docs/talk.md) | Free talk, lessons and what Robin remembers |
+| [Questions and search](docs/questions.md) | Where questions come from and what the search reads |
+| [Voice and models](docs/models.md) | How Robin hears and speaks, all models and their licenses |
+| [Settings](docs/settings.md) | Every environment variable |
+| [Your data](docs/privacy.md) | What is saved, where, and how to delete it |
+| [Employer room](docs/employer-room.md) | A hiring rehearsal with sample data |
+| [Robin's face](face/README.md) | The face program and how to rebuild the artwork |
 
-Open your job and expand **Interview rounds**. The first conversation, work sample, and team interview each have their own question list and room. Each question carries its source label. Add a later round by choosing a name, a type and, if you want, questions from the saved job. The default round lengths are 30, 45 and 30 minutes. You can change them. The full job list is also available in **Meet the interviewer**.
+## Project structure
 
-Check your microphone, speaker and camera in the lobby. In a call, Robin stays on screen with your private preview, captions and call controls. With **Hands-free interview** on, you can speak at any time, also while Robin speaks. She gets quieter when you start and stops when she hears words. "Mm-hm" or "okay" does not stop her. A quiet pause sends your answer. If you go on right after that, Robin takes her reply back and adds your new words to the same answer. After the last question she waits longer, because that answer ends the interview. The browser takes Robin's own voice out of the microphone. The page also compares both sounds, so she does not stop herself. Robin learns your voice in your first turn. After that, she ignores most of what other people in the room say. It is not perfect: in a loud room some of their words can still get in, and she can miss some of yours. The closest person is usually the loudest, so she learns the loudest voice and uses the volume as a second sign. A voice that is almost as loud as yours can still mix with your words. Select **That was me** when she takes you for another person. The numbers that describe your voice stay in the page and go away with it. **Remember my voice** saves them on this computer, and **Forget my voice** deletes them. `setup_voice.py` downloads the small voice model (WeSpeaker ResNet34, CC BY 4.0). Set `INTERVIEW_YOUR_VOICE=0` to switch this off. Set `INTERVIEW_OPEN_MIC=0` to speak only after Robin. On supported browsers, fast hands-free calls record the microphone on its own clock so a slow speaker does not interrupt the recording. Mute to type, or choose **Fix my last answer** if a word was wrong. A device failure still allows a typed interview.
+```text
+robin/                 the app (python -m robin)
+  app.py               pages for jobs and rounds
+  language_model.py    runs the local language model
+  figures.py           the two looks
+  models.py            where the model files are
+  setup_models.py      downloads the models
+  interview/           the interview room: questions, dialogue, rounds, saved practice
+  technical/           coding and system design exercises, and the code runner
+  jobs/                job links, job posts and the search for interview reports
+  talk/                Talk to Robin: free talk, lessons, memory
+  speech/              hearing and speaking: readers, Robin's voice, end of a turn
+  employer/            the employer room (python -m robin.employer)
+  templates/ static/   pages, browser code, styles and Robin's pictures
+face/                  the separate face program, its tools and tests
+tests/                 Python tests in the same folders as robin/, and tests/browser/
+docs/                  the guides
+```
 
-During a practice work-sample round, Robin can open a job-based exercise. If no offer has been made, the final question offers the exercise. Write your answer, steps or pseudocode in the side panel. **Open in a separate window** keeps both views in sync. **Keep private draft** saves it with the private session when saving is on. **Use this solution** attaches the work to the report. Robin reads the solution before she asks about it. You can keep talking while the panel is open. Mute stops the sound. Unmute uses the same mic. End call releases it. In the report you can edit both the work and the reply. If Robin asks a different question, your earlier question and answer stay together.
+## Tests
 
-Choose **Add another round** to practise **Coding** or **System design**. Pick an exercise. In Coding, choose Python or JavaScript and click **Run tests**. Linux needs Bubblewrap and the chosen language. If the separate test environment cannot start, the code stays as text. Each private draft remembers its language. In System design, use a line like `Client -> API -> Cache`. The topic count shows words the design mentions. It cannot judge if the design is correct. Set `INTERVIEW_TECHNICAL_ROUNDS=0` to hide these choices for new rounds.
+```sh
+uv run --locked python -m unittest           # Python
+node --test tests/browser/*.test.js          # browser code
+```
 
-## Talk to Robin
+The Python tests skip checks for models and voice clips that are not on your computer. The face program has its own tests and its own Python. See [face/README.md](face/README.md#tests).
 
-Open **Talk to Robin** on the home page, or **Talk to Robin first** on a job page. This is not an interview. Talk about any topic by voice or in writing. Say "Teach me RAG" or pick a topic under **Short lessons with checked notes**. The facts in a lesson come from `lessons.py`, and each lesson links to a source. The local model only says how close your answer was, and answers your extra questions from the same notes. For a topic without notes, Robin says that she has no checked notes. With a job, she suggests lessons that fit the post and reads out likely questions from your plan.
+## License
 
-Robin remembers a few of your own sentences and the lessons you finished. The local model picks which sentences to keep and never writes one itself. Say "don't remember that" to leave out your last three turns, or "forget everything I said" to keep nothing from this call. Read or delete the list under **What Robin remembers**, or clear **Robin remembers our talks** before the call. It stays in the same database as your jobs. In hands-free mode she starts a topic when you are quiet for 25 seconds, at most two times in a row. She notices the end of your turn also with a fan or typing in the room. If a TV hides the silence, press **Send** with an empty box. You can interrupt her, and she remembers only the part that she said. She starts with her first sentence while the local model writes the rest. If that takes more than a second, she first says something short, like "Mm-hm". She says that she is an AI when you ask. When a line sounds like someone is in danger, she says to call a person you trust or a crisis line. The local model decides about unclear lines and can be wrong. What you say in one turn is not saved when it has a word such as "died" or "wake up".
-
-The talk uses `spoken-bolt-e2b.gguf` on the processor when that file is in the models folder (download [NVIDIA Nemotron 3.5 Bolt E2B, 4.1 GB, OpenMDW 1.1](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB/blob/main/Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf) and save it under that name), and the interview's spoken model without it. Set `INTERVIEW_TALK_FILE` to choose another file. Set `INTERVIEW_TALK=0` to hide the call and its routes.
-
-## The private interview
-
-On Linux x86-64, run `uv run --locked python setup_voice.py` once to download the English engines and models. Allow about 12 GB for the assets, plus 1 GB to unpack the downloads. Downloads are checked against pinned SHA-256 digests before installation. The larger download can resume after a connection error. Setup is separate from the interview. By default, assets stay in the private data directory under avatar-interview/models.
-
-Open a saved job and select **Meet the interviewer**. Add your background. Open **Voice settings and job words** to edit the terms. A comma separates words. An optional spoken form, such as `SQL=sequel`, controls how Robin reads that word. Pick an untimed session or a 30-, 45-, or 60-minute limit. Say or type hello. The room asks the saved list in the order shown on the job page. Each timed question shows a suggested share of the remaining time. When a topic runs short of time, Robin can drop an extra follow-up to reach the next question. Set `INTERVIEW_PACING=0` to keep every follow-up. If time ends during hands-free speech, the report shows any last words Robin can read as unchecked. The report lists the questions left to practise. You can skip a question or finish early. Pause stops the clock and devices. Continue returns to the same turn. Reopening saved practice keeps your typing and pause choices. The mic starts muted when you return. With **Hands-free interview** on, Robin listens after each question. Robin can prepare a reply during a pause. New speech cancels the draft. In fast mode she waits about 1.85 to 2.36 seconds of quiet when the pause model is available. That is [Smart Turn v3.2](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/main/smart-turn-v3.2-cpu.onnx); save it as `smart-turn-v3/smart-turn-v3.2-cpu.onnx` in the models folder. **Give me more time between words** leaves 3 to 5 seconds. Long pauses can still end a turn. Mute to type. If a spoken turn exceeds the 4,000-character answer box, the mic pauses. Open **Read the full voice answer** in that tab and edit the part you want to send. Clear the hands-free box before joining to review each spoken draft before sending. In that mode each recording can last 90 seconds. The camera is an optional local mirror.
-
-During hands-free practice, choose **Focus on Robin** for a larger picture. The time stays on the video. **Standard view** brings the panel back beside Robin on a wide screen. Mute to type. Alt + M toggles mute in hands-free calls. Alt + V toggles the camera. Alt + C toggles captions. The shortcuts stay off while you type. **Show full answer** opens a long transcript.
-
-Robin has two looks: a woman and a man. Choose **Woman** or **Man** under the picture on the home page, or before a talk. The choice changes the face, the voice and the words "she" and "he" on the pages. The app remembers it and uses it in the talk and in the interview room. A call that is already open keeps its look. The man needs the `am_michael` voice, which `setup_voice.py` downloads. Set `INTERVIEW_MAN=0` to hide the choice. The employer room always shows the woman.
-
-Robin speaks with the Kokoro voice on this computer. Set `INTERVIEW_VOICE=piper` for the older Piper voice, or `INTERVIEW_KOKORO_VOICE` to pick another installed Kokoro voice. NVIDIA's streaming Nemotron model shows early words while you speak. Set `INTERVIEW_LIVE_READER=vosk` for the older Vosk draft. Parakeet v2 reads the answer in full. A small Whisper model checks the same audio for common tool names (like Jest or Grafana), the job's own names, and the words you save under **Names Robin should hear** on the job page (they come first in the room's job words). It fixes only a name Parakeet missed, and only where Whisper, reading again without hints, hears a word spelled almost the same at that place. A common word both readers heard ("unit test") stays. A long answer waits up to 3 seconds for the check; a short part waits 1 second. It needs the graphics card (set `LD_LIBRARY_PATH` to the folder with the CUDA 12 and cuDNN 9 libraries before you start the app). Without it, or with `INTERVIEW_SPEECH_DEVICE=cpu`, the check stays off and the log says why, because on the CPU it comes too late and slows the answer. Set `INTERVIEW_TOOL_WORDS=0` to switch it off; `INTERVIEW_JOB_WORDS=0` does not. The room checks spelling against the job terms. Clear the job terms to switch this check off. The optional v3 reader handles short greetings without job terms once loaded. Set `INTERVIEW_GREETING_MODEL=0` to use the normal reader for these too. If the answer reader is off or missing, the earlier Vosk and Whisper path is available. Set `INTERVIEW_ANSWER_READER=0` to use that path. Use **Fix my last answer** if a word was wrong. Set `INTERVIEW_JOB_WORDS=0` to disable job hints. Set `INTERVIEW_SPEECH_DEVICE=cpu` to keep Whisper on the CPU. The older reader also has settings for `INTERVIEW_FLUENT_SPEECH`, `INTERVIEW_CLEAR_SPEECH` and `INTERVIEW_WORD_RECHECK`.
-
-For a long hands-free answer, the room finishes checking the first part while you keep talking. If live words fail, the room reads that part again from the audio in this tab. Olmo also compares two attempts at the same question. With dialogue switched off, the earlier coaching flow selects a prepared follow-up, using SmolLM2 or Olmo when a model is available. The app checks any quoted words against that answer. A short prepared prompt takes over if the model is unavailable. A missing microphone or speech model leaves the text path available. Robin’s speaking video uses her actual local voice. The welcome and five standard follow-ups can use ready videos after you build them (see [art/README.md](art/README.md)). The room prepares the next planned question in this tab. On a new question, the mouth follows the sound at the output device. Robin can start a consonant during the first audible part of a recording and hold her lips closed for a short b, p or m. When a short b, p or m leads into an open vowel, the upper lip still covers the teeth as the jaw drops. After a long silence, her lips ease into an opening vowel. The ready videos also use smaller expressions and head turns. Both rooms use this by default. Set `INTERVIEW_NATURAL_MOTION=0` to use the old face movement. A matching video can take over at the current word with its sound off. If the video stays unavailable, the portrait speaks for the whole question. The reduced-motion setting keeps the portrait still. [Local worker setup](art/README.md#speaking-during-the-call).
-
-By default, Robin uses a small local Qwen3.5-2B model for spoken practice when its file is present. Set `INTERVIEW_SPOKEN_FILE=spoken.gguf` for the older Qwen2.5-1.5B model and its older reply rules. Set `INTERVIEW_SPOKEN_MODEL=0` to use the larger model. Typed practice uses the larger model. Set `INTERVIEW_GPU_LAYERS` to choose how many layers to run on the graphics card. The room can prepare a reply while you pause. A response such as “skip this question” has a fixed meaning. Other answers can get a new question about a missing check or a correction. The clock also decides when Robin moves on. A prepared reply is marked when the model is unavailable. Set `INTERVIEW_DIALOGUE=0` for the earlier coaching flow. The employer room uses its approved prompts. You can ask for a question in simpler words or ask about the job without using up your answer. Robin quotes the job post for company facts and says when a detail is missing. Small talk stays in the discussion and leaves the job question open.
-
-The private report keeps questions you asked in a separate discussion. Robin checks the answers in each exchange. A separate local model writes the note. If its quote cannot be checked, the room uses the answer guide and quotes the saved answer. The note names its source. Asking to move to the next topic does not count as a change to an answer. When the guide cannot verify a detail, it offers a new practice case. The private report shows the covered questions, sources, exact confirmed answers, follow-ups, and coaching tips. Try a question again to see what got clearer and what still needs work. Each retry compares with the previous try. Open the written practice page for the same comparison without a mic. Repeat the full list to compare with your last practice. The report shows skipped and unasked questions. Select **Save report as text** to keep a copy. By default, leaving or reloading clears the room. Before starting, you may choose to save your confirmed work, background and word list on this computer. The full job and each of its rounds have separate saves. Each saved room can be reopened after restart. It expires seven days after the last save. Check **Saved on this computer** before leaving. A reload restores a saved turn. The active clock saves about every ten seconds. Unsaved voice and text drafts are cleared. You can delete saved practice in the room. Downloads are separate files.
-
-Choose mock interview for feedback at the end, or coaching for hints during the call. Correct a main answer if the transcript changed its meaning. The report keeps the previous words, checks the new words, and can give a new question for the same skill. Write down questions for the employer during practice. The posting lookup shows an excerpt when it finds a match. A private audio replay requires a separate choice at setup. A single clip stays in the tab and clears when it closes. **Save audio file** creates a separate download.
-
-The room uses a local Python service and a private Unix socket to llama.cpp. It uses no hosted speech or chat service. `INTERVIEW_MODELS` can point to the installed assets. `INTERVIEW_ROOM=0` hides the room and disables its endpoints. The written pages also work with the room off. Set `INTERVIEW_HANDS_FREE=0` for the earlier voice flow. With fast turns on, the room checks job words in parts while you speak. In live AI practice, a missed reply becomes a prepared follow-up. Prepared coaching uses its own labelled follow-ups. The report labels the source. Set `INTERVIEW_FAST_TURNS=0` for the previous full-video wait, pause length and model wait. Set `INTERVIEW_FIRST_WORD_LIPS=0` to keep the early voice with an idle portrait while video loads. Set `INTERVIEW_SPEAKING_AVATAR=0` for the older mouth animation. Set `INTERVIEW_HUMAN_AVATAR=0` for the drawn robot. Set `INTERVIEW_CALL_TOOLS=0` to turn off the pre-call microphone and speaker tests. Set `INTERVIEW_WORK_SAMPLES=0` to stop new practice offers. Approved employer tasks then use a plain answer box. Set `INTERVIEW_TIMED_ROOM=0` to hide timed sessions, live captions, and saved-room controls.
-
-Engine and model sources: [Qwen3.5-2B spoken model (Apache 2.0)](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), [Kokoro-82M voice (Apache 2.0)](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), [Nemotron streaming speech model (NVIDIA Open Model License)](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b), [older Qwen spoken interview model (Apache 2.0)](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), [Vosk small US English](https://alphacephei.com/vosk/models), [Piper engine](https://github.com/OHF-Voice/piper1-gpl), [LJSpeech voice card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ljspeech/medium/MODEL_CARD), [Olmo training and model](https://huggingface.co/allenai/Olmo-3-7B-Instruct), [quantized Olmo file](https://huggingface.co/bartowski/allenai_Olmo-3-7B-Instruct-GGUF) and [llama.cpp b12893](https://github.com/ggml-org/llama.cpp/releases/tag/b12893). The prepared follow-up selector uses the [SmolLM2-360M-Instruct weights](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF) under Apache 2.0. The model host and publishers provide the binaries and their own notices. The local word check uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and the [Whisper small.en model](https://huggingface.co/Systran/faster-whisper-small.en) under MIT licenses. See the [face sources and build instructions](art/README.md).
-
-The speech readers run locally. [NVIDIA Parakeet TDT 0.6B v3, CC BY 4.0](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). [Systran Distil-Whisper large-v3, MIT](https://huggingface.co/Systran/faster-distil-whisper-large-v3). [NVIDIA Parakeet TDT 0.6B v2, CC BY 4.0](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). [Sherpa-ONNX engine and model exports](https://github.com/k2-fsa/sherpa-onnx).
-
-## Where questions come from
-
-- **Reported question** means a first-person article explicitly attributes the quoted words to the interviewer. It links to that account. It is one writer’s report.
-- **AI practice from a report** means the local model received a recent interview note for this question. It writes its own case. Its link, place when known, and publication date stay with the question.
-- **AI practice from the job** means the local model wrote a question using the role and the pasted post. Practice situations are fictional. A “From the post” label shows words checked against the saved job text.
-
-Robin writes each round separately and sees the earlier questions. The local model also writes answer tips, retry questions and a work sample. You need the local Olmo model from the voice setup for new questions. If generation fails, saved questions stay in place. Set `INTERVIEW_AI_PLANS=0` to pause new plans and keep access to saved interviews.
-
-Choose **Update questions** to run a new search and rebuild the first three rounds. With saved answers, this creates a new job and keeps the old one. Otherwise, the first three room links stay the same. Extra rounds stay as saved. Add a named round to generate new questions, or pick exact questions to reuse. Opening the job never rewrites your questions.
-
-## What search covers
-
-With search enabled, adding a job, updating a plan or asking for a new custom round checks for reports published in the last year. DDGS searches the web by public company and job title. The app also checks the public DEV interview-experience feed and the FDE Hub feed for FDE roles. A readable, dated interview with a hiring lead can support an app-written practice question. A journalist’s question stays out of the candidate question list. It reads individual articles on supported publishers listed in `research.py`. Search snippets, job ads and links without readable source content cannot establish a question. Search coverage is partial. You can add your own dated, hand-checked sources to `reviewed.json`. The app labels them separately from new online finds. The public copy ships with an empty list.
-
-The cutoff is one calendar year before the search date. The page must have a publication date. A clearly stated old interview month also rules out a report. An unknown interview date stays unknown. The stored pack is a snapshot for that job.
-
-## Local data and offline practice
-
-The form names the two public fields used for search. Clear its search box to stay offline, or launch with `INTERVIEW_WEB_SEARCH=0`. A saved job and its source notes open without internet after setup. Original source links open external pages only on request. Job notes and answers never enter the search request.
-
-Saved jobs live under `$XDG_DATA_HOME/avatar-interview/jobs.sqlite3`, defaulting to `~/.local/share/avatar-interview/jobs.sqlite3`. Use **Manage saved job → Delete this job** to remove its record. The service binds to the loopback address on this computer. Deleting a job also deletes its saved room. At startup and on access, the app removes expired checkpoints. Each accepted save has a revision to prevent two tabs from overwriting each other. The employer rehearsal below has its own service, access keys, browser cookie and database.
-
-The application code is MIT licensed. The voice uses piper-tts, which is GPL-3.0-or-later. If you share the app together with piper-tts, the GPL terms apply to that bundle. See [LICENSE](LICENSE). Linked articles belong to their publishers. The app stores source metadata, short notes and at most one short attributed question per report.
-
-## Local employer rehearsal
-
-Use made-up data. Start the separate service with `uv run --locked python employer_app.py`. The default is [the employer room](http://127.0.0.2:8766/). `EMPLOYER_PORT` sets its port. To create a named reviewer on this computer, use `uv run --locked python employer_app.py --reviewer "Demo company" "Demo reviewer"`. Store the printed sign-in code privately.
-
-A reviewer sets the job title, skills, fixed questions and answer guides, then creates an invite per applicant. An applicant opens the link, reads the sharing notice and can accept or decline. With hands-free on, spoken turns go to Robin automatically. Their words remain a private draft until they choose **Send confirmed answers**. They can mute, type, go back, skip, view feedback and send corrections. Accepting closes the shared invite. The applicant gets a private return code in their own room. The reviewer supports each skill finding with exact words and writes the next step. Changing a confirmed answer clears the old review. The reviewer writes their own decision. Only their account can read the decision note.
-
-Each hiring round has a name and a planned time of 30, 45 or 60 minutes. The reviewer can approve a follow-up and a work sample at a chosen question. Every applicant in the same round sees the same brief. Before sending, the applicant can save a private draft, pause and return using their private code. The room remembers the hands-free and longer-pause choices. The mic stays off when they reopen it. Only submitted answers, including confirmed solutions, enter the reports. The timer is a guide. After recording a decision to continue, the reviewer can create a new invite for another saved round for that role. Each visit needs fresh consent. The reviewer can open the linked reports for that interview process.
-
-Invites expire seven days from issue. Either role can remove the interview. The service clears expired interviews and their access history on restart and once a minute while running. Reusing an expired or removed invite fails. The local owner controls the separate `avatar-employer/hiring.sqlite3` file. Practice and hiring have different local addresses. This is a same-computer rehearsal. Operating-system accounts, protection between computers, and access requests for a public hiring service need a separate release.
+The application code is MIT licensed. See [LICENSE](LICENSE). The voice uses piper-tts, which is GPL-3.0-or-later. If you share the app together with piper-tts, the GPL terms apply to that bundle. The models have their own licenses, listed in [docs/models.md](docs/models.md). Linked articles belong to their publishers.

@@ -84,7 +84,7 @@ wheels = [
 ]
 
 [[package]]
-name = "avatar-interview-practice"
+name = "robin-interview-partner"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
