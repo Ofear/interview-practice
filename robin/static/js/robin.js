@@ -30,6 +30,7 @@ class RobinPortrait {
         this.paintStill();
       }
     };
+    this.sync = sync;
     this.film.onplaying = () => this.schedule();
     this.film.onerror = () => this.paintStill();
     this.still.onload = () => { if (this.film.paused) this.paintStill(); };
@@ -37,6 +38,15 @@ class RobinPortrait {
     document.addEventListener("visibilitychange", sync);
     new IntersectionObserver(entries => { this.visible = entries[0].isIntersecting; sync(); }).observe(this.canvas.parentElement);
     window.addEventListener("pagehide", () => this.film.pause());
+  }
+  // Another person speaks in a group interview.
+  changeFilm(film) {
+    if (!this.canvas || this.canvas.dataset.film === film) return;
+    this.canvas.dataset.film = film;
+    this.film.src = film;
+    this.still.src = new URL(this.natural ? "speech.webp" : "still.webp", this.film.src).href;
+    this.rest();
+    this.sync();
   }
   schedule() {
     if (this.film.requestVideoFrameCallback) {

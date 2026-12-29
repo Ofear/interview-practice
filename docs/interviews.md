@@ -18,7 +18,7 @@ Open your job and expand **Interview rounds**. The first conversation, work samp
 5. Check your microphone, speaker and camera in the lobby.
 6. Say or type hello.
 
-The camera is an optional local mirror. A missing microphone or speech model leaves the typed interview available.
+The camera is a local mirror. You can also ask Robin to [tell you where you look](coach.md#how-you-speak-and-where-you-look). A missing microphone or speech model leaves the typed interview available.
 
 ## Speak with Robin
 

@@ -39,6 +39,17 @@
     return session.saving ? "Private draft saved. Only a confirmed solution enters your report." : "Draft kept in this tab. Check your connection before leaving.";
   });
   const panel = solutionPanel(room, media, pad);
+  const people = JSON.parse(el("group-data").textContent || "[]");
+  const table = people.length ? new GroupTable(room, media, people) : null;
+  const shared = new SharedWork(room, media, pad, {changed: () => session.save(), say: text => saySomething(text), answered: afterStep,
+    isFree: () => !paused && !waiting && ["main","follow"].includes(phase) && micState !== "reading" && !media.speaking && !media.recording?.started});
+  const coach = new CoachReport(room, media);
+  const watcher = new LookWatcher(room, media, () => Boolean(media.recording?.started));
+  let run = newRun();
+  let delivery = new DeliveryNotes();
+  let startLine = room.dataset.startLine || "";
+  let isNewPractice = true, cameraWasOn = false;
+  function newRun() { return crypto.randomUUID().replaceAll("-", ""); }
   room.addEventListener("work-hint", () => session.save());
   function saveWorkChange(review = true) {
     if (entries[work.index]) delete entries[work.index].note;
@@ -163,7 +174,7 @@
   function snapshot() {
     // A confirmed main answer can be saved before the model finishes its follow-up.
     const safePhase = ["retry","transfer"].includes(phase) ? "report" : phase === "main" && entries[index] ? "follow" : phase;
-    return structuredClone({plan: room.dataset.plan, phase: safePhase, index, entries, phaseStarts, baseline, minutes: session.minutes,
+    return structuredClone({plan: room.dataset.plan, run, remembers:Boolean(el("remember-practice")?.checked), delivery:Array.from(delivery.rows, row => row || null), phase: safePhase, index, entries, phaseStarts, baseline, minutes: session.minutes,
       elapsed: session.time(), background, work, companyNotes, exchanges, pendingWords, spokenDraft: Boolean(pendingWords && spokenDraft), answerParts, handsFree:call.handsFree,
       longPauses:Boolean(el("long-pauses")?.checked), style:el("practice-mode").value, termsText: el("terms").value,
       ownWordsText: el("terms").dataset.ownWords || ""});
@@ -172,6 +183,8 @@
   function pauseRoom() {
     if (finishingVoice || paused || phase === "report" || phase === "setup" || phase === "retry") return;
     paused = true;
+    shared.close();
+    cameraWasOn = Boolean(media.cameraStream);
     media.clearPrepared();
     focusOnRobin(false);
     call.state(false); pad.close(); el("clip-player").pause();
@@ -198,7 +211,7 @@
     if (phase === "report") return report();
     if (phase === "hello") return greet();
     const last = exchanges.at(-1);
-    if (last?.kind === "explain" && last.index === index && last.phase === phase) {
+    if (last?.kind === "explain" && last.origin !== "Shared work" && last.index === index && last.phase === phase) {
       const label = phase === "main" ? "Question " + (index + 1) + " of " + questions.length : "Follow-up to question " + (index + 1);
       ask(phase, last.robin, label, {origin:last.origin});
       showOpenQuestion();
@@ -367,27 +380,60 @@
     });
   }
 
-  let leadIn = "";
+  // Lines before the question: a short reaction, a reminder, or a new person who says hello.
+  let leads = [];
+  let askedBy = "";
   const closingLine = "That was the last question. Thank you for your time. Your report is on the screen.";
   function sayPrompt() {
-    const question = spokenPrompt(prompt, terms);
-    const lead = leadIn;
-    leadIn = "";
-    call.caption(lead || prompt);
-    if (!lead) return media.speak(question);
-    media.speak(lead, undefined, false, () => {
-      call.caption(prompt);
-      media.speak(question);
-    });
+    const lines = [...leads, {text:spokenPrompt(prompt, terms), caption:prompt, person:askedBy}];
+    leads = [];
+    sayLines(lines);
   }
 
-  function askNextOrFinish(lead) {
+  function lineRequest(text, person) { return table ? table.request(text, person) : {text}; }
+
+  function sayLines([line, ...rest]) {
+    table?.show(line.person);
+    call.caption(line.caption || line.text);
+    if (!rest.length) return media.speak(line.text, lineRequest(line.text, line.person));
+    media.speak(line.text, lineRequest(line.text, line.person), false, () => sayLines(rest));
+  }
+
+  // A line next to the open question, for example about your last step in the exercise.
+  function saySomething(text) {
+    if (call.handsFree) cancelInput(true);
+    beforeReply = null;
+    sayLines([{text:spokenPrompt(text, terms), caption:text, person:askedBy}]);
+  }
+
+  function afterStep(question, answer, reply) {
+    exchanges.push({index, phase, kind:"explain", prompt:question, you:answer, robin:reply, origin:"Shared work"});
+    saySomething(reply);
+    session.save();
+  }
+
+  // The second follow-up in a group interview comes from another person.
+  function personNow() {
+    const person = questions[index]?.person;
+    if (!table || !person || phase === "hello") return "lead";
+    return phase === "follow" && entries[index]?.extra ? table.next(person) : person;
+  }
+
+  function askNextOrFinish(lead, person = askedBy) {
     if (index < questions.length) {
-      leadIn = lead || "";
+      leads = lead ? [{text:lead, person}] : [];
       return mainQuestion();
     }
     report();
-    media.speak(closingLine, undefined, false, () => media.status("Ready"));
+    table?.show("lead");
+    media.speak(closingLine, table ? lineRequest(closingLine, "lead") : undefined, false, () => media.status("Ready"));
+  }
+
+  // Once, before the first question: what your earlier answers often missed.
+  function firstQuestion() {
+    const line = coach.remembers ? startLine : "";
+    startLine = "";
+    askNextOrFinish(line, "lead");
   }
 
   function prepareNextQuestion() {
@@ -395,7 +441,8 @@
     const next = phase === "main" || phase === "follow" ? index + 1 : index;
     if (questions[next]) {
       const words = phase === "setup" ? jobPronunciations() : terms;
-      media.prepare({text:spokenPrompt(questions[next].text, words)});
+      const request = lineRequest(spokenPrompt(questions[next].text, words), questions[next].person);
+      if (request.soundOnly) media.prepare(request, "prepared", "audio/wav"); else media.prepare(request);
     }
   }
 
@@ -405,6 +452,7 @@
     media.cancelMic(false, call.handsFree && !call.muted && !["setup","report"].includes(next));
     micState = "off";
     waiting = goesOn = unanswered = false;
+    shared.close();
     phase = next;
     controls();
     notice(saveMessage);
@@ -428,6 +476,9 @@
   function ask(next, question, progress, credit) {
     changePhase(next);
     prompt = question;
+    askedBy = credit?.person || personNow();
+    const hello = table?.hello(askedBy);
+    if (hello) leads.push({text:hello, person:askedBy});
     spokenDraft = Boolean(reopenedDraft?.words && reopenedDraft.spoken);
     call.caption(question);
     el("open-work").hidden = !work || !["follow","main"].includes(phase);
@@ -557,6 +608,7 @@
     work = {index:number, prompt:brief, value:"", origin};
     pad.offer(brief, "", true, undefined, workCredit(origin));
     panel.load(work);
+    shared.load(work);
     session.save();
   }
 
@@ -569,6 +621,8 @@
     } catch {if(turn===generation) notice("The work sample could not open. You can keep answering.");}
 
   }
+
+  function keepLooks(number) { delivery.addLook(Math.min(number, questions.length - 1), watcher.take()); }
 
   function clearDeadline() {
     clearTimeout(finishTimer);
@@ -585,6 +639,8 @@
     changePhase("report");
     recoverComparisons();
     renderReport();
+    keepLooks(index);
+    coach.show(run, entries, delivery, isNewPractice);
     el("my-questions").value=companyNotes;
     el("question-note").textContent=companyNotes;
     session.save();
@@ -756,6 +812,7 @@
         element("p",work.prompt),element("pre",work.value || "No solution submitted."));
       if (work.check) task.append(element("p",work.check));
       if (work.hints) task.append(element("p","Hints used: " + work.hints[0] + " of " + work.hints[1]));
+      for (const step of work.steps || []) task.append(element("small","While you worked"),element("p",step.question),element("blockquote",step.reply));
       for (const old of work.earlierReplies || []) {
         task.append(element("small","Earlier question"),element("p",old.question),element("blockquote",old.reply));
       }
@@ -924,7 +981,8 @@
     reply.then(turn => {
       if (!turn?.say || turn.move === "advance" || (turn.move === "probe" && !timeForProbe()) || preview.controller.signal.aborted ||
           previewTurn?.preview !== preview || paused || media.recording?.preview !== preview) return;
-      media.prepare({text:spokenPrompt(turn.say, terms)}, "probe");
+      const request = lineRequest(spokenPrompt(turn.say, terms), turn.person);
+      if (request.soundOnly) media.prepare(request, "probe", "audio/wav"); else media.prepare(request, "probe");
     });
   });
 
@@ -980,7 +1038,7 @@
       phaseStarts:[...phaseStarts], entries:entries.map(entry => ({...entry, extra:entry.extra && {...entry.extra}}))};
     media.robinHeardAt = 0;
     if (phase === "hello") {
-      if (turn.move === "advance") return askNextOrFinish("");
+      if (turn.move === "advance") return firstQuestion();
       exchanges.push({index, phase, kind:"explain", prompt:askedPrompt, you:answer, robin:turn.say, origin:turn.origin});
       ask("hello", turn.say, stage, {origin:turn.origin});
       return;
@@ -995,7 +1053,7 @@
     exchanges.push(row);
     if (turn.move === "explain") {
       for (const part of turn.answerParts || []) if (part && answer.includes(part)) answerParts.push(part);
-      ask(phase, turn.say, stage, {origin:turn.origin});
+      ask(phase, turn.say, stage, {origin:turn.origin, person:turn.person});
       showOpenQuestion();
       return;
     }
@@ -1050,12 +1108,17 @@
   async function submit(lastVoiceAt) {
     if (waiting || micState !== "off") return;
     const answer = el("room-answer").value.trim();
+    // Typed words in this box belong to the interview question. The work panel has its own box.
+    if (answer && shared.open && call.handsFree && !call.muted && ["main","follow"].includes(phase)) {
+      el("room-answer").value = "";
+      return shared.answer(answer);
+    }
     if (!answer) {
       notice("Type a few words or use the microphone first.");
       el("room-answer").focus();
       return;
     }
-    if (phase === "hello" && !room.dataset.dialogue) return mainQuestion();
+    if (phase === "hello" && !room.dataset.dialogue) return firstQuestion();
     if (phase === "transfer") {
       const entry=retryEntry;
       entry.transfer={question:prompt,answer};
@@ -1194,6 +1257,10 @@
         const heard = await media.transcribe();
         if (id !== generation || attempt !== micAttempt) return;
         if (heard?.trim()) spokenDraft = true;
+        if (heard?.trim() && ["main","follow"].includes(phase)) {
+          delivery.addVoice(index, heard, media.spoke);
+          keepLooks(index);
+        }
         if (finishingVoice) {
           const limit = el("room-answer").maxLength;
           pendingWords = [unanswered ? el("room-answer").value.trim() : "", heard?.trim()].filter(Boolean).join(" ");
@@ -1287,6 +1354,7 @@
     ownsSave=session.saving;
     session.start(Number(el("duration")?.value || 0));
     room.dispatchEvent(new Event("practice-started"));
+    watcher.start();
     el("last-spoken").hidden = true;
     greet();
     room.scrollIntoView({block:"start"});
@@ -1298,6 +1366,11 @@
     baseline = entries.map(entry => entry.skipped ? "" : entry.retries.at(-1)?.answer || entry.answer);
     entries.length = 0;
     phaseStarts = [];
+    run = newRun();
+    isNewPractice = true;
+    delivery = new DeliveryNotes();
+    shared.load(null);
+    watcher.start();
     clearClip();work=null;pad.offer("");companyNotes="";el("my-questions").value="";el("question-note").textContent="";
     index = 0;
     session.start(session.minutes);
@@ -1340,7 +1413,14 @@
       if(work) {
         pad.offer(work.prompt,work.value,false,work.draft,workCredit(work.origin));
         panel.load(work);
+        shared.load(work);
       }
+      run = savedState.run || newRun();
+      delivery = new DeliveryNotes(savedState.delivery || []);
+      startLine = "";
+      isNewPractice = savedState.phase !== "report";
+      if (el("remember-practice") && typeof savedState.remembers === "boolean") el("remember-practice").checked = savedState.remembers;
+      if (isNewPractice) watcher.start();
       companyNotes=savedState.companyNotes || "";el("my-questions").value=companyNotes;el("question-note").textContent=companyNotes;
       el("practice-mode").value=savedState.style || "mock";
       ownsSave=true;
@@ -1385,6 +1465,7 @@
       paused = false;
       el("camera").disabled = false;
       session.start(session.minutes, session.elapsed);
+      if (cameraWasOn) watcher.start();
       if (keepDraft) {
         reopenWithDraft(draft, wasSpoken);
         el("room-answer").after(...fullAnswers);
@@ -1417,10 +1498,12 @@
     if (work) {
       lines.push("Work sample",work.prompt,work.value || "No solution submitted.",work.check || "",
         work.hints ? "Hints used: " + work.hints[0] + " of " + work.hints[1] : "");
+      for (const step of work.steps || []) lines.push("While you worked",step.question,step.reply);
       for (const old of work.earlierReplies || []) lines.push("Earlier question",old.question,old.reply);
       lines.push(work.follow || "",work.reply || "");
     }
     if (phasesOn) lines.push([...el("phase-scores").querySelectorAll("h3, h4, p, li")].map(node => node.textContent).join("\n"));
+    if (!el("coach-report").hidden) lines.push([...el("coach-report").querySelectorAll("h3, li")].map(node => node.textContent).join("\n"));
     if(companyNotes) lines.push("Questions to ask the employer",companyNotes);
     for (const [i, card] of [...el("entries").children].entries()) {
       const copy = card.cloneNode(true);
@@ -1485,6 +1568,7 @@
     if (!confirm("Delete this practice and its saved answers? Your downloaded files stay with you.")) return;
     session.stop();session.saving=false;
     await session.queue;
+    await coach.forget(run);
     if (ownsSave && session.revision) {
       try {await session.write("delete");} catch {notice("The saved copy changed. Reopen it before deleting.");return;}
     }
@@ -1516,6 +1600,7 @@
     entries.length = 0;
     index = 0;
     retryEntry = null;
+    shared.load(null);
     work=null;companyNotes="";fixing=null;ownsSave=false;pad.offer("");
     terms = [];
     prompt = "";

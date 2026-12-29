@@ -34,6 +34,18 @@ class CheckpointTests(PracticeRoom):
         with sqlite3.connect(self.database) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM checkpoints").fetchone(), (0,))
 
+    def save_state(self, **fields):
+        key = self.client.get(self.save).headers.get("X-Create-Key")
+        return self.post(self.save, {"action": "create", "createKey": key, "revision": None, "writeId": uuid4().hex, "state": {**self.state, **fields}})
+
+    def test_the_practice_number_and_the_speaking_numbers_are_saved(self):
+        for wrong in ({"run": "x"}, {"run": 5}, {"delivery": [{"seconds": "ten"}]}, {"delivery": [{"seconds": -1}]}, {"delivery": [None] * 90}):
+            self.assertEqual(self.save_state(**wrong).status_code, 400, wrong)
+        good = {"run": "a" * 32, "delivery": [None, {"seconds": 12.5, "words": 30}]}
+        self.assertEqual(self.save_state(**good).status_code, 200)
+        saved = self.client.get(self.save).json["state"]
+        self.assertEqual({key: saved[key] for key in good}, good)
+
     def test_checkpoint_input_and_duration_switch(self):
         for fields in ({"minutes":15}, {"phase":"unknown"}, {"index":9}, {"elapsed":-1},
                        {"handsFree":"false"}, {"longPauses":1}, {"entries":[{}]}, {"baseline":[None]}, {"phase":"follow"}, {"background":None}):

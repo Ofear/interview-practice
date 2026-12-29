@@ -51,7 +51,9 @@ def render_face(wav, logger, natural=False, face="ampixa", figure="woman"):
     return b""
 
 
-def interviewer_speech(speech, text, figure="woman"):
+def interviewer_speech(speech, text, figure="woman", voice=None):
+    if voice:  # A person without a face, in a group interview.
+        return Response(speech.speak(text, voice), mimetype="audio/wav", headers={"Cache-Control": "no-store"})
     accept = request.headers.get("Accept")
     fast = accept == TURN_TYPE and current_app.config["FAST_TURNS"]
     video = current_app.config["SPEAKING_AVATAR"] and current_app.config["HUMAN_AVATAR"]

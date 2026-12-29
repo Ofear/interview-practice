@@ -129,6 +129,14 @@ function solutionPanel(room, media, pad) {
       (covered.length ? " · " + covered.map(t => t.name).join(", ") : "");
   }
 
+  const board = design && room.dataset.workStep ? new DrawingBoard(input, boardHost()) : null;
+  function boardHost() {
+    const host = document.createElement("div");
+    host.id = "drawing-board";
+    input.before(host);
+    return host;
+  }
+
   function update() {
     if (coding) {
       if (checkedText !== input.value || checkedLanguage !== language.value) {
@@ -140,6 +148,7 @@ function solutionPanel(room, media, pad) {
     if (!design) return;
     output.replaceChildren();
     summary.textContent = coverage(input.value);
+    if (board) return board.draw();
     for (const nodes of links(input.value)) {
       const row = document.createElement("div");
       for (const name of nodes) {

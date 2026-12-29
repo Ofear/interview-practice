@@ -6,6 +6,9 @@ Robin is an AI interviewer with a voice and a face. She asks questions about the
 
 - **Interview:** questions from your job post, follow-ups from your own words, coding and system design exercises.
 - **Talk to Robin:** free talk on any topic, and short lessons with checked notes.
+- **A coach:** one thing to practise each day until your interview, and a memory of which details your answers often miss.
+- **Work together:** you code or draw, and Robin asks about your last step.
+- **Group interview:** two or three people with different styles.
 - **A real conversation:** you can interrupt her. She learns your voice and ignores most of what other people in the room say.
 - **Two looks:** a woman and a man, each with their own face and voice.
 - **Private:** speech, language models and voice run on your computer. Only the search for interview reports, a job link you paste and the setup downloads use the internet.
@@ -32,6 +35,7 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 | Guide | What is in it |
 |---|---|
 | [Interviews](docs/interviews.md) | Rounds, the call, exercises, the report and saved practice |
+| [The coach](docs/coach.md) | The daily plan, practice memory, speech and camera feedback, shared work, group interview |
 | [Talk to Robin](docs/talk.md) | Free talk, lessons and what Robin remembers |
 | [Questions and search](docs/questions.md) | Where questions come from and what the search reads |
 | [Voice and models](docs/models.md) | How Robin hears and speaks, all models and their licenses |
@@ -50,6 +54,7 @@ robin/                 the app (python -m robin)
   models.py            where the model files are
   setup_models.py      downloads the models
   interview/           the interview room: questions, dialogue, rounds, saved practice
+  coach/               the daily plan, practice memory and the next round
   technical/           coding and system design exercises, and the code runner
   jobs/                job links, job posts and the search for interview reports
   talk/                Talk to Robin: free talk, lessons, memory

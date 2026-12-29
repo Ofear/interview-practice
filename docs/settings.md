@@ -25,6 +25,12 @@ Set these environment variables before you start the app, for example `INTERVIEW
 | `INTERVIEW_WORK_SAMPLES` | on | New practice exercises. Approved employer tasks then use a plain answer box |
 | `INTERVIEW_TECHNICAL_ROUNDS` | on | Coding and system design for new rounds |
 | `INTERVIEW_FULL_PHASES` | on | All phases in coding and system design rounds |
+| `INTERVIEW_COACH` | on | The daily plan, the practice memory and the next round after an interview |
+| `INTERVIEW_GROUP` | on | Group interviews |
+| `INTERVIEW_SHARED_WORK` | on | Robin asks while you work, and the drawing board |
+| `INTERVIEW_HOW_YOU_SPEAK` | on | Speed, pauses and unsure words in the report |
+| `INTERVIEW_LOOK` | on | Offer the camera check. It still starts only when you tick it |
+| `INTERVIEW_LOOK_PYTHON`, `INTERVIEW_LOOK_MODEL` | face program folder | The Python and the model file of the camera reader |
 | `INTERVIEW_CALL_TOOLS` | on | Microphone and speaker tests before the call |
 | `INTERVIEW_DIALOGUE` | on | Live dialogue. Off uses prepared follow-ups |
 

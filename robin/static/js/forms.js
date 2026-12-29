@@ -108,7 +108,8 @@ if (kind) {
     for (const input of picker.querySelectorAll("input")) input.disabled = Boolean(group);
     if (!title.value || title.value === title.dataset.suggested) {
       const name = group?.querySelector("option:checked").textContent;
-      title.value = name ? kind.selectedOptions[0].textContent + " · " + name : "";
+      const plain = kind.value === "group" ? kind.selectedOptions[0].textContent : "";
+      title.value = name ? kind.selectedOptions[0].textContent + " · " + name : plain;
       title.dataset.suggested = title.value;
     }
   }

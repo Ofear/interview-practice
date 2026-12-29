@@ -38,8 +38,8 @@ def saved_memory(conn, today):
     return [{**dict(row), "when": days_ago(type(today).fromisoformat(row["day"]), today)} for row in rows]
 
 
-def lines_to_choose_from(turns):
-    """Whole statements about the person. "Forget that" removes the last turns. "Forget everything" keeps nothing from the call."""
+def turns_to_keep(turns):
+    """"Forget that" removes the last turns. "Forget everything" keeps nothing from the call."""
     allowed = []
     for turn in turns:
         forget = wants_to_forget(turn)
@@ -49,11 +49,14 @@ def lines_to_choose_from(turns):
             allowed = allowed[:-TURNS_TO_FORGET]
         else:
             allowed.append(turn)
+    # One private sentence or one warning word, such as "died", keeps the whole turn out.
+    return [turn for turn in allowed if not (is_hard_moment(turn) or may_be_a_hard_moment(turn) or has_private_data(turn))]
+
+
+def lines_to_choose_from(turns):
+    """Whole statements about the person."""
     lines = []
-    for turn in allowed:
-        # One private sentence or one warning word, such as "died", keeps the whole turn out.
-        if is_hard_moment(turn) or may_be_a_hard_moment(turn) or has_private_data(turn):
-            continue
+    for turn in turns_to_keep(turns):
         for line in sentences(turn):
             line = re.sub(r"^(?:so|and|but),? (\w)", lambda first: first[1].upper(), line, flags=re.I)
             clause = re.match(r"(?:when|where|i)\b(?!.*\b(?:question|you|mean)\b).*\.$", line, re.I)
@@ -93,6 +96,8 @@ def remember(conn, today, said, lessons):
     rows = [("said", line) for line in said] + [("lesson", title) for title in lessons]
     new = [(today.isoformat(), kind, text) for kind, text in rows if text.casefold() not in known]
     conn.executemany("INSERT INTO talk_memory(day, kind, said) VALUES(?, ?, ?)", new)
+    # A lesson that you do again counts for today's plan.
+    conn.executemany("UPDATE talk_memory SET day=? WHERE kind='lesson' AND said=?", [(today.isoformat(), title) for title in lessons])
     conn.execute("DELETE FROM talk_memory WHERE id NOT IN (SELECT id FROM talk_memory ORDER BY id DESC LIMIT ?)", (MOST_KEPT,))
     return len(new)
 

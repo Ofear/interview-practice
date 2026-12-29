@@ -1,0 +1,7 @@
+<details id="after-interview"{% if asked or (interview and interview <= today) %} open{% endif %}><summary>After your interview</summary>
+<p>What did they ask? Robin makes your next round from it: the same questions, and new ones that go one step further.</p>
+<form method="post" class="plan-form" action="{{ url_for('coach.next_round', job_id=job.id) }}"><input type="hidden" name="token" value="{{ session.token }}"><input type="hidden" name="plan" value="{{ plan }}">
+<label for="asked">Questions they asked, one on each line</label><textarea id="asked" name="asked" rows="4" maxlength="3700" required placeholder="How do you test your code?">{{ asked|join("\n") }}</textarea>
+<label for="next-title">Name of the next round</label><input id="next-title" name="title" maxlength="80" required value="Next round">
+{% if config.TALK %}<p class="hint">You can also tell Robin in a <a href="{{ url_for('talk.page', job=job.id) }}">talk</a>: “They asked me how I test my code.”</p>{% endif %}
+<button>Prepare my next round</button><p role="status"></p></form></details>

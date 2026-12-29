@@ -113,7 +113,10 @@ class Talk {
     this.room.addEventListener("voice-preview", ({detail}) => this.prepareReply(detail.preview, this.wholeTurn(Talk.withoutLastSound(detail.text))));
     this.quietTimer = setInterval(() => this.checkQuiet(), 1000);
     window.addEventListener("pagehide", () => {
-      if (this.active) this.saveMemory(true);
+      if (this.active) {
+        this.keepAskedQuestions(true);
+        this.saveMemory(true);
+      }
       this.media.cancelMic();
     });
   }
@@ -521,6 +524,15 @@ class Talk {
     this.say(turn, "");
   }
 
+  // "They asked me how I test my code" becomes a question for your next round.
+  async keepAskedQuestions(leaving = false) {
+    const url = this.room.dataset.told, said = Talk.newestTurns(this.rows.map(row => row.you).filter(Boolean));
+    if (!url || !said.length || this.keepNothing || !this.el("remember").checked) return 0;
+    const request = fetch(url, {method:"POST", keepalive:leaving, body:JSON.stringify({said}),
+      headers:{"Content-Type":"application/json", "X-Room-Token":this.room.dataset.token}});
+    return request.then(response => response.json()).then(result => result.added || 0).catch(() => 0);
+  }
+
   saveMemory(leaving = false) {
     if (this.keepNothing || !this.el("remember").checked || (!this.outsideLesson.length && !this.finished.length)) return Promise.resolve(null);
     const body = JSON.stringify({said:Talk.newestTurns(this.outsideLesson), lessons:[...new Set(this.finished)]});
@@ -545,12 +557,13 @@ class Talk {
     this.el("after").hidden = false;
     this.el("after-text").textContent = "Robin is thinking about what to remember…";
     this.el("after-title").focus();
-    const saved = await this.saveMemory();
+    const [asked, saved] = await Promise.all([this.keepAskedQuestions(), this.saveMemory()]);
     if (saved?.memory) this.showMemory(saved.memory);
     if (version !== this.version) return;
     const added = saved?.added || 0;
     this.el("after-text").textContent = saved?.failed ? "Robin could not save what to remember from this talk." : added > 0 ? `Robin will remember ${added} new ${added === 1 ? "thing" : "things"}. You can read or delete them below.`
       : "Robin has nothing new to remember from this talk.";
+    if (asked) this.el("after-text").textContent += ` ${asked} ${asked === 1 ? "question" : "questions"} from your interview ${asked === 1 ? "is" : "are"} on the job page, under “After your interview”.`;
   }
 
   showMemory(rows) {

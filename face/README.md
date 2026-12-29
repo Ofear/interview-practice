@@ -7,6 +7,7 @@ This folder holds the program that makes Robin's moving face, and the tools that
 | `flashhead_server.py` | The face program (default). [Set it up](#the-face-program) |
 | `ampixa_server.py`, `fast_face.py` | The older face program |
 | `lip_corners.py`, `oral_motion.py`, `video_corners.py` | Mouth shapes for the older face |
+| `look_reader.py` | [The camera reader](#the-camera-reader): where you look while you answer |
 | `tools/` | Scripts that build the pictures and films |
 | `portraits/` | The source portraits, their prompts and the mouth texture |
 | `tests/` | Tests for the face programs |
@@ -73,6 +74,22 @@ With the `onnx-cuda` renderer and sound timings, the worker sends frames from th
 If the worker is busy during a stock rebuild, the build waits and tries that clip again.
 
 The optional [model files at the tested revision](https://huggingface.co/ampixa/talkinghead/blob/4b65dd2b5df7c69264302a086d09dd999f26a185/README.md) list Apache 2.0. The models and library retain their [upstream notices](https://github.com/Ampixa/talkinghead/blob/973b8d41c6bdc8f464608cd76da53d8da4c2dbbe/NOTICE).
+
+## The camera reader
+
+`look_reader.py` reads one small camera picture and answers with two numbers: how far you look to the side and down. The app starts it only when you tick **Tell me where I look while I answer**, and stops it after five quiet minutes. It uses the Python and the `face_landmarker.task` file of the older face program. For the camera check alone, install only these:
+
+```sh
+assets="$HOME/.local/share/avatar-interview/ampixa"
+uv venv --python 3.11 "$assets/venv"
+uv pip install --python "$assets/venv/bin/python" mediapipe opencv-python-headless
+mkdir -p "$assets/weights/common"
+curl -L -o "$assets/weights/common/face_landmarker.task" https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+```
+
+MediaPipe tries to send usage numbers to Google. So the app starts the reader with [Bubblewrap](https://github.com/containers/bubblewrap), without a network and without write access. Without Bubblewrap the option is not offered.
+
+`INTERVIEW_LOOK_PYTHON` and `INTERVIEW_LOOK_MODEL` can point to other places.
 
 ## The man
 

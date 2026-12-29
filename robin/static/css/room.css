@@ -1279,3 +1279,129 @@ body:has(.focus-view.in-call) main > :is(.company, .back, h1, p) {
 #memory-list small {
   display: inline;
 }
+.coach-report ul {
+  margin: 6px 0 16px;
+  padding-left: 20px;
+}
+.group-people {
+  position: absolute;
+  z-index: 2;
+  top: 44px;
+  left: 14px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.group-people li {
+  position: relative;
+  width: 74px;
+  height: 52px;
+  overflow: hidden;
+  border: 2px solid #ffffff38;
+  border-radius: 9px;
+  background: #4b6b78;
+  color: white;
+  display: grid;
+  place-items: center;
+}
+.group-people li.speaks {
+  border-color: #7ff0a8;
+  box-shadow: 0 0 0 2px #7ff0a866;
+}
+.group-people img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.group-people li small {
+  color: white;
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  background: #142328cc;
+  border-radius: 3px;
+}
+.phone-person {
+  display: none;
+}
+.on-the-phone .human-robin {
+  visibility: hidden;
+}
+.on-the-phone .phone-person {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 120px;
+  height: 120px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #4b6b78;
+  color: white;
+  font-size: 3rem;
+}
+.shared-work {
+  margin: 10px 0;
+}
+.board-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.board-tools input:not([type="checkbox"]) {
+  width: 170px;
+  margin: 0;
+}
+.board-tools .check {
+  margin: 0;
+}
+.step-box {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--green);
+  background: #eaf4ee;
+}
+.step-box p {
+  margin: 0 0 6px;
+}
+.board {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+  margin: 10px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcf9;
+  touch-action: none;
+}
+.board-box {
+  cursor: pointer;
+}
+.board-box rect {
+  fill: #fff;
+  stroke: #7d978d;
+  stroke-width: 1.5;
+}
+.board-box text {
+  font: 13px system-ui, sans-serif;
+  fill: var(--ink);
+}
+.board-box.chosen rect,
+.board-box:focus-visible rect {
+  fill: #dff1e6;
+  stroke: var(--green);
+  stroke-width: 2.5;
+}
+.board-link {
+  fill: none;
+  stroke: #56736a;
+  stroke-width: 1.6;
+}
+.board-arrow {
+  fill: #56736a;
+}

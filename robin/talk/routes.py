@@ -86,7 +86,7 @@ def valid_lesson(value):
     return bool(lesson) and type(value.get("step")) is int and 0 <= value["step"] < len(lesson["steps"])
 
 
-def talk_routes(db, open_job, box_words):
+def talk_routes(db, open_job, box_words, plan_line=lambda _job: ""):
     bp = Blueprint("talk", __name__)
     model = TalkCoach(talk_file())
 
@@ -139,8 +139,9 @@ def talk_routes(db, open_job, box_words):
     def opening():
         data, job = request_data()
         memory = memory_for(data)
-        ask_about = next_to_ask(memory)
-        turn = opening_turn(model, datetime.now(), memory=memory, ask_about=ask_about, job=job)
+        plan = plan_line(job["id"]) if job else ""
+        ask_about = None if plan else next_to_ask(memory)
+        turn = opening_turn(model, datetime.now(), memory=memory, ask_about=ask_about, job=job, plan=plan)
         return jsonify({**turn, "askedAbout": ask_about["id"] if ask_about else None})
 
     @bp.post("/talk/asked")
@@ -171,10 +172,12 @@ def talk_routes(db, open_job, box_words):
         this_turn = object()
         model.preparing = this_turn if data.get("preview") else None
 
+        keeps_questions = data.get("remember", False) and current_app.config["COACH"]
+
         def make_turn(on_first=None):
             turn = talk_turn(model, words, datetime.now(), history=data.get("history", []), earlier=[*older, *data.get("earlier", [])],
                              memory=memory[-MOST_IN_ONE_PROMPT:], job=job, lesson=data.get("lesson"), spoken=data.get("spoken", False),
-                             on_first=on_first)
+                             on_first=on_first, keeps_questions=keeps_questions)
             if model.preparing is this_turn:
                 model.preparing = None
             return turn

@@ -3,13 +3,15 @@ import math
 import re
 
 AI = "Robin wrote this with local AI"
-ROLE = ("You are Robin, a warm, professional interviewer in a live practice interview for the job {role}. "
+ROBIN = "Robin, a warm, professional interviewer"
+ROLE = ("You are {who} in a live practice interview for the job {role}. "
         "You talk to the candidate and call them 'you'. You are never the candidate: do not describe your own work or plans. "
         "Write only the words Robin says next, in plain spoken English. Do not praise or grade the candidate. "
         "Never claim the candidate said or did something they did not say. Keep an 'I would' plan in the future tense.")
+LEFT_OUT = "a reason, a number, their own part, a risk or how they checked it"
 RULES = {
     "probe": "React in a few words to one specific thing the candidate said. Then ask ONE short follow-up question about "
-             "something important they left out: a reason, a number, their own part, a risk or how they checked it. "
+             "something important they left out: " + LEFT_OUT + ". "
              "Do not ask about something they already explained. If they say what they would do, ask what they "
              "would do, not what they did. At most 28 words.",
     "stuck": "The candidate has no answer yet. Ask ONE simpler, concrete question that helps them start, "
@@ -454,8 +456,11 @@ def notes(question, guide, job_post, background):
 
 
 def reply_messages(kind, job, question, guide, data, job_post="", new_rules=False):
-    system = ROLE.format(role=plain(job["role"])) + notes(question, guide, job_post, data.get("background", "")[:420])
+    # In a group interview another person can say this line.
+    who, asks = data.get("speakers", {}).get("explains" if kind in ("explain", "rephrase") else "asks") or (ROBIN, LEFT_OUT)
+    system = ROLE.format(who=who, role=plain(job["role"])) + notes(question, guide, job_post, data.get("background", "")[:420])
     rule = RULES[kind] + (" Never ask the interview question again." if kind == "probe" and new_rules else "")
+    rule = rule.replace(LEFT_OUT, asks)
     messages = [{"role": "system", "content": system + "\n" + rule}]
     for row in data.get("history", []):
         messages.append({"role": "assistant", "content": plain(row["robin"])})

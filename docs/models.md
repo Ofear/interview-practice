@@ -31,7 +31,7 @@ The models run in llama.cpp. The app talks to it through a private Unix socket.
 
 ## How Robin speaks
 
-Robin speaks with the Kokoro voice: `af_heart` for the woman and `am_michael` for the man. The room prepares the next planned question in the tab. Her mouth follows the sound at the output device.
+Robin speaks with the Kokoro voice: `af_heart` for the woman and `am_michael` for the man. In a group interview, `bf_emma` is the third person. The room prepares the next planned question in the tab. Her mouth follows the sound at the output device.
 
 The moving face comes from a [separate program](../face/README.md). A matching video can take over at the current word with its sound off. If the video stays unavailable, the portrait speaks for the whole question.
 
@@ -51,6 +51,7 @@ The moving face comes from a [separate program](../face/README.md). A matching v
 | [Distil-Whisper large-v3](https://huggingface.co/Systran/faster-distil-whisper-large-v3) and [Whisper small.en](https://huggingface.co/Systran/faster-whisper-small.en) with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | Name and word checks | MIT |
 | [Vosk small US English](https://alphacephei.com/vosk/models) | Older live words | See the model page |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Runs the speech readers | See the project page |
+| [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (optional) | Where you look | Apache 2.0 |
 | [WeSpeaker ResNet34](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) | Who speaks | CC BY 4.0 |
 
 The model hosts and publishers provide the binaries and their own notices.

@@ -11,9 +11,14 @@ from uuid import UUID, uuid4
 
 from flask import Flask, abort, g, redirect, render_template, request, session, url_for
 
+from robin.coach.after_interview import init_asked_questions, kept_questions, move_questions
+from robin.coach.daily_plan import init_interview_days, interview_day, set_interview_day
+from robin.coach.practice_history import HABITS, init_practice_history
+from robin.coach.routes import coach_routes, plan_of_job
 from robin.figures import figure_routes
-from robin.interview import plan_steps
+from robin.interview import group, plan_steps
 from robin.interview.checkpoints import MAX_BYTES, checkpoint_routes, init_checkpoints
+from robin.interview.look import LARGEST_PICTURE
 from robin.interview.question_plan import PLAN_VERSION, PlanError, plan_id
 from robin.interview.room import PCM_LIMIT, box_words, room_routes
 from robin.interview.rounds import KINDS, add_round, ensure_rounds, has_saved_answers, init_rounds, replace_rounds
@@ -35,6 +40,11 @@ def create_app(database=None, web_enabled=None):
                       OPEN_MIC=os.getenv("INTERVIEW_OPEN_MIC", "1") != "0",
                       YOUR_VOICE=os.getenv("INTERVIEW_YOUR_VOICE", "1") != "0",
                       HUMAN_AVATAR=os.getenv("INTERVIEW_HUMAN_AVATAR", "1") != "0",
+                      COACH=os.getenv("INTERVIEW_COACH", "1") != "0",
+                      GROUP=os.getenv("INTERVIEW_GROUP", "1") != "0",
+                      SHARED_WORK=os.getenv("INTERVIEW_SHARED_WORK", "1") != "0",
+                      HOW_YOU_SPEAK=os.getenv("INTERVIEW_HOW_YOU_SPEAK", "1") != "0",
+                      LOOK=os.getenv("INTERVIEW_LOOK", "1") != "0",
                       TECHNICAL_ROUNDS=os.getenv("INTERVIEW_TECHNICAL_ROUNDS", "1") != "0",
                       FULL_PHASES=os.getenv("INTERVIEW_FULL_PHASES", "1") != "0",
                       SPOKEN_MODEL=os.getenv("INTERVIEW_SPOKEN_MODEL", "1") == "1",
@@ -71,6 +81,9 @@ def create_app(database=None, web_enabled=None):
         init_checkpoints(conn)
         init_rounds(conn)
         init_talk_memory(conn)
+        init_practice_history(conn)
+        init_interview_days(conn)
+        init_asked_questions(conn)
         conn.execute("DELETE FROM round_checkpoints WHERE expires<=?", (int(time.time()),))
         conn.commit()
 
@@ -94,6 +107,8 @@ def create_app(database=None, web_enabled=None):
                 request.max_content_length = MAX_BYTES
             if request.endpoint in ("room.hear", "room.live", "room.turn_complete", "voice.numbers"):
                 request.max_content_length = PCM_LIMIT
+            if request.endpoint == "room.look":
+                request.max_content_length = LARGEST_PICTURE
             if request.headers.get("Origin") and request.headers["Origin"] != request.host_url.rstrip("/"):
                 abort(403)
             expected = session.get("token")
@@ -145,7 +160,11 @@ def create_app(database=None, web_enabled=None):
     @app.get("/")
     def home():
         jobs = db().execute("SELECT id, company, role FROM jobs ORDER BY rowid DESC").fetchall()
-        return render_template("home.html", jobs=jobs, entry=uuid4().hex, enabled=app.config["WEB_ENABLED"])
+        coming = [] if not app.config["COACH"] else db().execute(
+            "SELECT j.* FROM jobs j JOIN interview_days d ON d.job=j.id WHERE d.day>=? ORDER BY d.day", (date.today().isoformat(),)).fetchall()
+        plans = [{"job": row, "interview": interview, "today": plan[0]} for row in coming
+                 for interview, plan in [plan_of_job(db(), row, json.loads(row["pack"]), date.today())] if plan]
+        return render_template("home.html", plans=plans, jobs=jobs, entry=uuid4().hex, enabled=app.config["WEB_ENABLED"])
 
     @app.post("/job-link")
     def job_link():
@@ -192,9 +211,11 @@ def create_app(database=None, web_enabled=None):
         views = [{**dict(r), "questions": json.loads(r["questions"]),
                   "status": ("Report saved" if json.loads(r["state"])["phase"]=="report" else "In progress") if r["state"] else ""} for r in rounds]
         technical_on = app.config["TECHNICAL_ROUNDS"] and app.config["WORK_SAMPLES"]
-        return render_template("job.html", job=row, pack=pack, rounds=views,
+        interview, plan_days = plan_of_job(db(), row, pack, date.today()) if app.config["COACH"] else (None, [])
+        return render_template("job.html", interview=interview, days=plan_days, today=date.today(), memory=coach_views["memory_view"]() if app.config["COACH"] else {},
+            habit_names=HABITS, asked=kept_questions(db(), job_id) if app.config["COACH"] else [], job=row, pack=pack, rounds=views,
             exercises=exercises.choices(row["role"]) if technical_on else {},
-            kinds={**KINDS, **exercises.TYPES} if technical_on else KINDS,
+            kinds={**KINDS, **({group.KIND: group.TITLE} if group_table() else {}), **(exercises.TYPES if technical_on else {})},
             earlier=pack.get("plan_version") != PLAN_VERSION, stale=pack.get("checked") != date.today().isoformat(),
             saved=has_saved_answers(db(), job_id, int(time.time())), plan=plan_id(pack))
 
@@ -218,6 +239,10 @@ def create_app(database=None, web_enabled=None):
                 db().execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?)",
                     (job_id, row["company"], row["role"], row["details"], json.dumps(pack)))
                 replace_rounds(db(), job_id, pack["questions"])
+                # The new job is the one you go on with.
+                set_interview_day(db(), job_id, interview_day(db(), old_id))
+                set_interview_day(db(), old_id, None)
+                move_questions(db(), old_id, job_id)
                 if app.config["TECHNICAL_ROUNDS"] and app.config["WORK_SAMPLES"]:
                     exercises.copy_rounds(db(), old_id, job_id, pack["questions"])
             else:
@@ -233,7 +258,8 @@ def create_app(database=None, web_enabled=None):
         kind = request.form.get("kind")
         title = request.form.get("title", "").strip()
         is_technical = (app.config["TECHNICAL_ROUNDS"] and app.config["WORK_SAMPLES"] and kind in exercises.TYPES)
-        if (kind not in KINDS and not is_technical) or not 1 <= len(title) <= 80:
+        people = group_table() if kind == group.KIND else []
+        if (kind not in KINDS and not is_technical and not people) or not 1 <= len(title) <= 80:
             abort(400)
         selected = request.form.getlist("question")
         if request.form.get("plan") != plan_id(pack):
@@ -260,9 +286,11 @@ def create_app(database=None, web_enabled=None):
             for extra in db().execute("SELECT questions FROM practice_rounds WHERE job=? AND position>3", (job_id,)):
                 previous.extend(q["text"] for q in json.loads(extra[0]))
             extra = write_plan(row["company"], row["role"], row["details"],
-                               app.config["WEB_ENABLED"] and pack["online"], rounds=[(kind, title)], previous=previous)
-            chosen = extra["questions"]
+                               app.config["WEB_ENABLED"] and pack["online"], rounds=[("team" if people else kind, title)], previous=previous)
+            chosen = group.mixed_questions(extra["questions"], pack["questions"]) if people else extra["questions"]
             source_pack = extra
+        if people:
+            chosen = group.share_questions(chosen, people)
         for question in chosen:
             source = next((r for r in source_pack["reports"] if r["url"] == question["source"]), None)
             if source:
@@ -334,10 +362,17 @@ def create_app(database=None, web_enabled=None):
         return redirect(url_for("home"), 303)
 
     robin = figure_routes(app, db)
-    room, coach = room_routes(open_room_job, app.config["SPOKEN_MODEL"], robin)
+
+    def group_table():
+        """The people of a group interview. An empty list when this computer has only one look."""
+        return group.group_people(robin(), app.jinja_env.globals["figures"]()) if app.config["GROUP"] else []
+
+    coach_pages, coach_views = coach_routes(db, open_job, open_room_job, write_plan)
+    app.register_blueprint(coach_pages)
+    room, coach = room_routes(open_room_job, app.config["SPOKEN_MODEL"], robin, group_table, coach_views["start_line"])
     app.register_blueprint(room)
     app.register_blueprint(checkpoint_routes(db, open_room_job))
-    talk, talk_model = talk_routes(db, open_job, box_words)
+    talk, talk_model = talk_routes(db, open_job, box_words, coach_views["talk_line"])
     app.register_blueprint(talk)
     app.register_blueprint(voice_routes(app, db))
     app.extensions["room_coach"] = coach

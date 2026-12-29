@@ -4,6 +4,7 @@ import random
 import re
 import time
 
+from robin.coach.after_interview import questions_in_talk
 from robin.interview.dialogue import is_question
 from robin.interview.interviewer import sentences
 from robin.talk.lessons import (
@@ -446,8 +447,16 @@ def picked_lesson(words, history):
     return find_lesson(words) if len(words.split()) <= 3 else topic_lesson(words)
 
 
-def fixed_turn(words, history, job):
+KEEPS_QUESTION = (
+    "Good to know. I keep that one for your next round. What else did they ask?",
+    "Got it, that goes on the list. How did your answer go?",
+    "Thanks, I noted it. Was there another question?")
+
+
+def fixed_turn(words, history, job, keeps_questions=False):
     """Turns outside a lesson that need no local AI."""
+    if job and keeps_questions and questions_in_talk(words):
+        return reply(pick(KEEPS_QUESTION, history), "Your next round")
     lesson = wanted_lesson(words) or picked_lesson(words, history)
     if lesson:
         return start_lesson(lesson)
@@ -465,7 +474,7 @@ LOST = ("Sorry, I lost my thought for a second. Can you say that again?",
         "Hmm, my mind went blank there. Tell me once more?")
 
 
-def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None, lesson=None, spoken=False, on_first=None):
+def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None, lesson=None, spoken=False, on_first=None, keeps_questions=False):
     """Robin's reply to one turn. `lesson` is the open lesson step, or None. `on_first` gets the first sentence early.
 
     The order matters: safety and honesty, then the open lesson, then other fixed lines, then free talk with the local AI."""
@@ -479,7 +488,7 @@ def talk_turn(model, words, now, *, history=(), earlier=(), memory=(), job=None,
         if wanted in (None, open_lesson):
             return lesson_turn(model, open_lesson, lesson["step"], words, history, memory, job, spoken)
         return start_lesson(wanted)
-    fixed = fixed_turn(words, history, job)
+    fixed = fixed_turn(words, history, job, keeps_questions)
     if fixed:
         return fixed
     notes = notes_for(words, job)
@@ -503,7 +512,7 @@ def without_answer_to_nothing(line):
     return " ".join(kept)
 
 
-def opening_turn(model, now, *, memory=(), ask_about=None, job=None):
+def opening_turn(model, now, *, memory=(), ask_about=None, job=None, plan=""):
     """Robin speaks first. `ask_about` is one thing from an earlier call that she did not ask about yet."""
     if ask_about:
         words = (f"(The call starts now. Today is {now:%A}. Say hello in a warm way. {ask_about['when'].capitalize()} they told you: "
@@ -515,6 +524,8 @@ def opening_turn(model, now, *, memory=(), ask_about=None, job=None):
         except MODEL_ERRORS:
             pass
         return reply(f"Hi, good to see you again. You told me: {ask_about['said'].rstrip('.!?')}. How is that going?", "Your earlier call")
+    if job and plan:
+        return reply(f"Hi, it's Robin. {plan}We can talk first, or I can teach you something. What do you want?", "Your plan")
     if job:
         return reply(f"Hi, it's Robin. This is not the interview yet. We can talk, or I can teach you something for the {job['role']} role. "
                      "What do you want?", FIXED)

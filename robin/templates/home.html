@@ -20,7 +20,8 @@
 <button type="submit">Add job and prepare practice</button><p class="status" role="status"></p>
 </form>
 <aside class="library">
-{% if config.ROOM_ENABLED and config.TALK %}<p><a class="button" href="{{ url_for('talk.page') }}">Talk to Robin →</a></p>
+{% for plan in plans %}<section class="today"><h2>Today for {{ plan.job.company }}</h2><p><strong>{{ plan.today.title }}</strong>{% if plan.today.done %} · done ✓{% endif %}</p><p class="hint">Interview on {{ plan.interview.strftime("%A") }}, {{ plan.interview.day }} {{ plan.interview.strftime("%B") }}. <a href="{{ url_for('job', job_id=plan.job.id, _anchor='plan') }}">See the plan →</a></p></section>
+{% endfor %}{% if config.ROOM_ENABLED and config.TALK %}<p><a class="button" href="{{ url_for('talk.page') }}">Talk to Robin →</a></p>
 <p class="hint">Talk about anything, or let {{ robin().him }} teach you before an interview.</p>
 {% endif %}{% if config.ROOM_ENABLED and config.HUMAN_AVATAR %}
 <figure class="preview"><img src="{{ url_for('static', filename=robin().folder ~ '/robin.webp') }}" width="960" height="576" alt="">

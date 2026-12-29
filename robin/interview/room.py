@@ -10,6 +10,8 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from robin.interview.answer_review import BY_SKILL, compare_answers, evidence, evidence_label
 from robin.interview.coaching import coach_turn
 from robin.interview.dialogue import confirmed_feedback, practice_turn
+from robin.interview.group import is_person, next_speaker, who_and_style
+from robin.interview.look import LookReader, look_answer
 from robin.interview.question_plan import plan_id
 from robin.interview.rounds import exercise_for, fresh_question
 from robin.jobs.job_excerpt import posting_excerpt
@@ -22,6 +24,7 @@ from robin.speech.speaking_avatar import interviewer_speech
 from robin.speech.turn_end import TurnEnd
 from robin.speech.voice import Speech
 from robin.technical import exercises
+from robin.technical.shared_work import robins_part, step_question
 
 MAX_SECONDS = 90
 PCM_LIMIT = MAX_SECONDS * 16000 * 2
@@ -47,13 +50,14 @@ def box_words(words, limit=300):
     return kept
 
 
-def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name": "woman"}):
+def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name": "woman"}, people=lambda: [], start_line=lambda: ""):
     bp = Blueprint("room", __name__)
     speech = Speech()
     reader = JobWordReader()
     answer = AnswerReader(boost=os.getenv("INTERVIEW_TOOL_WORDS", "1") != "0")
     greeting = AnswerReader(model_dir() / os.getenv("INTERVIEW_GREETING_MODEL", GREETING_MODEL))
     turn_end = TurnEnd()
+    look_reader = LookReader()
     reviewer = LocalCoach()
     use_small = small_voice_model and (model_dir() / spoken_file()).is_file()
     speaker = LocalCoach(spoken_file()) if use_small else reviewer
@@ -88,7 +92,8 @@ def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name":
             abort(404)
         kind = pack.get("stage", {}).get("kind")
         technical_panel = exercises.panel_data(pack) if current_app.config["TECHNICAL_ROUNDS"] else None
-        return render_template("room.html", technical=technical_panel, job=job, terms=terms, missing_audio=speech.missing_files(), stage=pack.get("stage"), final_brief=exercise_for(pack) if kind == "work" or technical_panel else "", own_words=pack.get("own_words", []), word_check=current_app.config["JOB_WORDS_ENABLED"] and (reader.ready() or answer_reader_on()), turn_end=current_app.config["TURN_END"] and turn_end.ready(), questions=questions, fresh_prompts=[fresh_question(q)["text"] for q in questions], reports=pack["reports"], plan_id=plan_id(pack))
+        group = people() if any(q.get("person") for q in questions) else []
+        return render_template("room.html", group=group, start_line=start_line(), watches=current_app.config["LOOK"] and look_reader.ready(), technical=technical_panel, job=job, terms=terms, missing_audio=speech.missing_files(), stage=pack.get("stage"), final_brief=exercise_for(pack) if kind == "work" or technical_panel else "", own_words=pack.get("own_words", []), word_check=current_app.config["JOB_WORDS_ENABLED"] and (reader.ready() or answer_reader_on()), turn_end=current_app.config["TURN_END"] and turn_end.ready(), questions=questions, fresh_prompts=[fresh_question(q)["text"] for q in questions], reports=pack["reports"], plan_id=plan_id(pack))
 
     def active_terms(job_id):
         if not job_id:
@@ -215,6 +220,39 @@ def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name":
             return jsonify(exercises.check_code(task, data.get("language"), text))
         return jsonify(question=exercises.work_question(text))
 
+    @bp.post("/jobs/<job_id>/room/work-step")
+    def work_step(job_id):
+        """While you work: a question about your last step, or a small part that Robin adds."""
+        _, pack = open_job(job_id)
+        data = request.get_json()
+        if not isinstance(data, dict) or data.get("plan") != plan_id(pack):
+            abort(409)
+        task = exercises.task_for(pack)
+        if not current_app.config["SHARED_WORK"] or not current_app.config["TECHNICAL_ROUNDS"] or not task:
+            abort(404)
+        before, after, asked = data.get("before", ""), data.get("after"), data.get("asked", [])
+        if any(not isinstance(text, str) or len(text) > 8000 for text in (before, after)) or not isinstance(asked, list) \
+                or len(asked) > 12 or not all(isinstance(text, str) and len(text) <= 400 for text in asked):
+            abort(400)
+        kind = pack["stage"]["kind"]
+        if data.get("add") is True:
+            part = robins_part(kind, task, after, data.get("language"))
+            return jsonify(part if part and len(part["text"]) <= 8000 else {"text": "", "say": "Your work already has my ideas. Go on, I am watching."})
+        return jsonify(question=step_question(kind, before, after, asked))
+
+    @bp.post("/room/look")
+    def look():
+        """One small camera picture. The answer is a direction in degrees. The picture is not saved."""
+        if not current_app.config["LOOK"] or not look_reader.ready():
+            abort(404)
+        if request.mimetype != "application/octet-stream":
+            abort(415)
+        picture = request.get_data()
+        if not picture.startswith(b"\xff\xd8"):
+            abort(400)
+        answer = look_answer(look_reader, picture)
+        return jsonify(answer) if answer else (jsonify(error="The camera reader is unavailable"), 503)
+
     @bp.post("/jobs/<job_id>/room/work-sample")
     def work_sample(job_id):
         job, pack = open_job(job_id)
@@ -268,7 +306,10 @@ def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name":
         text = data.get("text") if isinstance(data, dict) else None
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:
             abort(400)
+        person = next((row for row in people() if row["key"] == data.get("person")), None) if is_person(data.get("person")) else None
         try:
+            if person:
+                return interviewer_speech(speech, text, person["figure"], person["voice"])
             return interviewer_speech(speech, text, figure(request.args.get("figure"))["name"])
         except Exception as exc:
             current_app.logger.warning("Speech output unavailable (%s)", type(exc).__name__)
@@ -297,6 +338,18 @@ def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name":
             if not question["text"]:
                 abort(400)
         return jsonify(compare_answers(question, *answers, coach=reviewer))
+
+    def group_turn(model, job, question, data):
+        """One reply. In a group interview it also names the person who says it."""
+        names = {person["key"]: person["name"] for person in people()} if question.get("person") else {}
+
+        def says(move):
+            return next_speaker(question, list(names), data["phase"], move, data.get("extra") is True)
+
+        data["speakers"] = {"asks": who_and_style(says("probe"), names), "explains": who_and_style(says("explain"), names)}
+        turn = practice_turn(model, job, question, data)
+        person = says(turn.get("move"))
+        return {**turn, "person": person} if person else turn
 
     @bp.post("/jobs/<job_id>/room/dialogue")
     def dialogue(job_id):
@@ -343,7 +396,8 @@ def room_routes(open_job, small_voice_model=False, figure=lambda _name: {"name":
             abort(400)
         data.setdefault("answer", "")
         model = live_model() if data.get("preload") or data.get("spoken") or "waitMs" in data else reviewer
-        return jsonify(practice_turn(model, job, pack["questions"][index], data))
+        question = pack["questions"][index]
+        return jsonify(group_turn(model, job, question, data))
 
     @bp.post("/jobs/<job_id>/room/feedback")
     def feedback(job_id):

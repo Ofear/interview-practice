@@ -8,20 +8,28 @@
 <script defer src="{{ url_for('static', filename='js/call.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/comparison.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/room-session.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/look.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/delivery.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/coach-report.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/group.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/shared-work.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/drawing-board.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/technical.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/room.js') }}"></script>
 <a class="back" href="{{ url_for('job', job_id=job.id) }}">← Job overview</a>
 <p class="company">{{ job.company }} · {{ job.role }}</p><h1>{{ stage.title if stage else "Interview room" }}</h1>{% if stage %}<p>Practice round {{ stage.position }} of {{stage.total}} · {{ job.role }}</p>{% endif %}
 <div id="room" class="call-room" {% if knows_voices() %}data-voice-numbers="{{ url_for('voice.numbers') }}" data-voice-keep="{{ url_for('voice.keep') }}" data-your-voice="{{ your_voice()|tojson|forceescape }}" {% endif %}{% if knows_voices() or your_voice() %}data-voice-forget="{{ url_for('voice.forget') }}" data-voice-saved="{{ 1 if your_voice() else 0 }}" {% endif %}data-open-mic="{{ 1 if config.OPEN_MIC else 0 }}" data-paced="{{ 1 if config.PACED_INTERVIEW else 0 }}"{% if config.FULL_PHASES %} data-phases="1"{% endif %} data-kind="{{ stage.kind if stage else 'full' }}" data-dialogue="{{ url_for('room.dialogue', job_id=job.id, stage=stage.id if stage else none) if config.DIALOGUE else '' }}" data-fast-turns="{{1 if config.FAST_TURNS else 0}}" data-handsfree="{{1 if config.HANDS_FREE else 0}}" data-samples="{{1 if config.WORK_SAMPLES else 0}}" data-tools="{{ 1 if config.CALL_TOOLS else 0 }}" data-posting="{{url_for('room.job_details',job_id=job.id)}}" data-final-brief="{{ final_brief }}" data-work-check="{{ url_for('room.work_check',job_id=job.id,stage=stage.id if stage else none) }}" data-work="{{ url_for('room.work_sample', job_id=job.id, stage=stage.id if stage else none) }}" data-plan="{{ plan_id }}" data-token="{{ session.token }}" data-feedback="{{ url_for('room.feedback', job_id=job.id, stage=stage.id if stage else none) }}"
      data-compare="{{ url_for('room.compare', job_id=job.id, stage=stage.id if stage else none) }}" {% if config.TIMED_ENABLED %}data-live="{{ url_for('room.live', job_id=job.id) }}" data-save="{{ url_for('checkpoints.checkpoint', job_id=job.id, stage=stage.id if stage else none) }}"{% endif %}
+     {% if config.COACH %}data-practised="{{ url_for('coach.practised', job_id=job.id, stage=stage.id if stage else none) }}" data-forget-practice="{{ url_for('coach.forget') }}" data-start-line="{{ start_line }}"{% endif %} {% if config.HOW_YOU_SPEAK %}data-how-you-speak="1"{% endif %} {% if watches %}data-look="{{ url_for('room.look') }}"{% endif %} {% if technical and config.SHARED_WORK %}data-work-step="{{ url_for('room.work_step', job_id=job.id, stage=stage.id) }}"{% endif %}
      data-warm="{{ url_for('room.warm') }}" data-speak="{{ url_for('room.speak', figure=robin().name) }}" data-hear="{{ url_for('room.hear', job_id=job.id) }}"
      data-worklet="{{ url_for('static',filename='js/mic-worklet.js') }}"{% if turn_end %} data-turn-end="{{ url_for('room.turn_complete') }}"{% endif %}>
 <script type="application/json" id="technical-data">{{ technical|tojson }}</script>
+<script type="application/json" id="group-data">[{% for person in group %}{% if not loop.first %},{% endif %}{{ {"key": person.key, "name": person.name, "title": person.title, "film": url_for('static', filename=person.folder ~ ('/speech.webm' if config.NATURAL_MOTION else '/robin.webm')) if person.folder else none, "picture": url_for('static', filename=person.folder ~ '/robin.webp') if person.folder else none}|tojson }}{% endfor %}]</script>
 <script type="application/json" id="question-data">{{ questions|tojson }}</script>
 <script type="application/json" id="fresh-data">{{ fresh_prompts|tojson }}</script>
 <script type="application/json" id="report-data">{{ reports|tojson }}</script>
-<div class="call-grid">{{ video_stage(practice=True) }}<section class="panel room-controls">
-<noscript><p>The call needs JavaScript. You can read and answer the job questions in <a href="{{url_for('practice',job_id=job.id,number=1)}}">written practice</a>.</p></noscript><div id="setup"><h2>Before we start</h2>{{setup_help(missing_audio)}}<p class="setup-intro">Robin will ask {{ questions|length }} questions in the order on your job page. Speak or type your answers.</p>
+<div class="call-grid">{{ video_stage(practice=True, group=group) }}<section class="panel room-controls">
+<noscript><p>The call needs JavaScript. You can read and answer the job questions in <a href="{{url_for('practice',job_id=job.id,number=1)}}">written practice</a>.</p></noscript><div id="setup"><h2>Before we start</h2>{{setup_help(missing_audio)}}{% if group %}<p class="setup-intro">{{ group|length }} people ask {{ questions|length }} questions. {% for person in group %}{{ person.name }} is the {{ person.title|lower }}.{{ " " if not loop.last }}{% endfor %} Speak or type your answers.</p>{% else %}<p class="setup-intro">Robin will ask {{ questions|length }} questions in the order on your job page. Speak or type your answers.</p>{% endif %}
 {% if config.TIMED_ENABLED %}
 <div id="saved-room" hidden><p id="saved-info"></p><button id="restore">Open saved practice</button> <button id="repeat-saved" class="light" hidden>Practise again and compare</button> <button id="forget" class="light">Delete saved practice</button></div>
 <label for="duration">Practice time</label><select id="duration"><option value="0">No time limit</option>{% for m in (30,45,60) %}<option value="{{ m }}" {% if stage and m==(45 if stage.kind=="work" or (questions and questions[0].phase) else 30) %}selected{% endif %}>{{ m }} minutes</option>{% endfor %}</select>
@@ -35,6 +43,10 @@
 <details class="voice-options"><summary>Voice settings and job words</summary><label class="check"><input type="checkbox" id="keep-clip"> Keep my last voice answer in this tab for replay</label>
 <label for="terms">Job words <span>(you can edit these)</span></label><input id="terms" autocomplete="off" maxlength="300" value="{{ terms|join(', ') }}" data-own-words="{{ own_words|join(', ') }}" placeholder="For example, SQL, API">
 <p class="hint">{% if word_check %}Robin listens for these words when you finish speaking. {% else %}Basic listening is on. You can use these words to fix the draft. {% endif %}Use commas between words. To change how Robin says a word, write SQL=sequel.</p></details>
+{% if config.COACH %}<label class="check"><input type="checkbox" id="remember-practice" checked> Robin remembers how I practise</label>
+<p class="hint">Robin keeps the day, your speed and which details your answers had. Your words are not in this memory.</p>{% endif %}
+{% if watches %}<label class="check"><input type="checkbox" id="watch-look"> Tell me where I look while I answer</label>
+<p class="hint">This opens your camera. A program on this computer reads small pictures and forgets them at once.</p>{% endif %}
 <p class="hint">Your camera stays private. Audio stays on this computer. Unsaved answers clear when you leave or reload.</p>
 <button id="start" {% if config.TIMED_ENABLED %}disabled{% endif %}>Start interview</button></div>
 {% if config.TIMED_ENABLED %}<div id="session-bar" hidden><strong id="room-clock"></strong> <button id="pause" class="light">Pause</button></div>
@@ -49,7 +61,7 @@
 {% if config.TIMED_ENABLED %}<button id="skip" class="light" hidden>Skip this question</button>{% endif %}
 <button id="end" class="text-action">Finish early</button>
 </div>
-<div id="recap" hidden><h2 tabindex="-1" id="report-title">Your private report</h2><p id="coverage"></p><progress id="answered-count" aria-label="Questions answered"></progress><div id="review-status" role="status"></div>{% if config.FULL_PHASES %}<div id="phase-scores" hidden></div>{% endif %}<div id="priorities"></div><div id="entries"></div>
+<div id="recap" hidden><h2 tabindex="-1" id="report-title">Your private report</h2><p id="coverage"></p><progress id="answered-count" aria-label="Questions answered"></progress><div id="review-status" role="status"></div>{% if config.FULL_PHASES %}<div id="phase-scores" hidden></div>{% endif %}<div id="coach-report" class="coach-report" hidden></div><div id="priorities"></div><div id="entries"></div>
 <div class="turn-tools"><button id="repeat" class="light" hidden>Practise the whole list again</button><button id="download" class="light">Save report as text</button><a class="button" href="{{ url_for('job',job_id=job.id) }}">Leave room</a>
 {% if stage and stage.next %}<a class="button" href="{{ url_for('room.page',job_id=job.id,stage=stage.next.id) }}">Next round · {{stage.next.title}} →</a>{% endif %}</div>
 <button type="button" id="erase-room" class="text-action">End and delete this practice</button><p class="hint">A saved copy stays in your downloads after you leave.</p></div>

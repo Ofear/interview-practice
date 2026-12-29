@@ -27,6 +27,24 @@ def short_text(value, limit=4000):
     return isinstance(value, str) and len(value) <= limit
 
 
+def valid_run(value):
+    """The number of one practice in Robin's memory. Older saves have none."""
+    return isinstance(value, str) and bool(re.fullmatch(r"(?:[0-9a-f]{32})?", value))
+
+
+def valid_steps(value):
+    """The questions Robin asked while you worked, with your answers."""
+    return isinstance(value, list) and len(value) <= 12 and all(
+        isinstance(row, dict) and short_text(row.get("question"), 400) and short_text(row.get("reply"), 2000) for row in value)
+
+
+def valid_delivery(value, count):
+    """How you spoke and where you looked, for each question. Only numbers."""
+    return isinstance(value, list) and len(value) <= count and all(
+        row is None or (isinstance(row, dict) and len(row) <= 12 and all(
+            type(number) in (int, float) and 0 <= number <= 86400 for number in row.values())) for row in value)
+
+
 def hint_total(pack):
     task = exercises.task_for(pack) if pack.get("stage", {}).get("kind") == "coding" else None
     return len(task["hints"]) if task else 0
@@ -52,9 +70,11 @@ def valid_comparison(value):
 
 
 def valid_snapshot(state, count):
-    if any(key in state and type(state[key]) is not bool for key in ("handsFree", "longPauses")):
+    if any(key in state and type(state[key]) is not bool for key in ("handsFree", "longPauses", "remembers")):
         return False
     if state.get("style","mock") not in ("mock","coach") or not short_text(state.get("companyNotes",""),2000):
+        return False
+    if not valid_run(state.get("run", "")) or not valid_delivery(state.get("delivery", []), count):
         return False
     parts = state.get("answerParts", [])
     if not isinstance(parts, list) or not all(short_text(part) for part in parts):
@@ -202,6 +222,7 @@ def checkpoint_routes(db, open_job):
                     or work.get("draftLanguage","python") not in ("python","javascript")
                     or not short_text(work.get("check",""),600)
                     or not valid_hints(work.get("hints",[0,hint_total(pack)]), hint_total(pack))
+                    or not valid_steps(work.get("steps",[]))
                     or not isinstance(work.get("earlierReplies",[]),list)
                     or not all(isinstance(row,dict) and short_text(row.get("question"),250)
                                and short_text(row.get("reply"),2000) for row in work.get("earlierReplies",[]))):

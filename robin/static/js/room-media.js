@@ -299,11 +299,11 @@ class RoomMedia {
       // A face video made slower than half the line's length would only show near its end.
       // After one such video, new lines use sound only until the page loads again.
       const tooSlow = !prepared && this.renderPace > .5;
-      const wantsVideo = this.canShowVideo() && !after && !tooSlow;
+      const wantsVideo = this.canShowVideo() && !after && !tooSlow && !payload.soundOnly;
       const asked = performance.now();
       const fast = wantsVideo && this.room.dataset.fastTurns === "1";
       let turn;
-      if ((fast || after) && prepared) {
+      if ((fast || after || payload.soundOnly) && prepared) {
         turn = prepared;
         if (turn === this.prepared) this.prepared = null;
         if (turn === this.probe) this.probe = null;
@@ -874,6 +874,7 @@ class RoomMedia {
     const read = () => {
       const pcm = this.pcm(this.onlyYou(rec, chunks));
       rec.voices?.forgetChunks(chunks);
+      this.keepLoudness(rec, pcm);
       if (rec.keepClip) rec.replayParts.push(pcm);
       return this.finishSegment(rec, finishLive ? segment : null, pcm);
     };
@@ -961,6 +962,8 @@ class RoomMedia {
     try {
       if (rec.voices?.isBusyRoom && !rec.voices.wasYou && !rec.voices.doubtful) return "";
       const pcm = this.pcm(this.onlyYou(rec, rec.chunks));
+      this.keepLoudness(rec, pcm);
+      this.spoke = rec.loudness?.length && !rec.voices?.isBusyRoom ? VoiceMeasure.from(rec.loudness) : null;
       if (rec.autoStopped && rec.preview && rec.preview.at === rec.lastVoiceAt && !rec.segmentError && rec.preview.timesOther === rec.voices?.timesOther) {
         const ready = await rec.preview.text;
         if (ready && !rec.cancelled && !rec.segmentError) {
@@ -984,6 +987,11 @@ class RoomMedia {
     } finally {
       if (this.transcribing === rec) {this.transcribing = null;this.status(rec.continuous ? "Your turn" : "Check your words");}
     }
+  }
+
+  // For the speed and the pauses in your report. The other pages do not load that script.
+  keepLoudness(rec, pcm) {
+    if (typeof VoiceMeasure !== "undefined" && this.room.dataset.howYouSpeak) rec.loudness = [...(rec.loudness || []), ...VoiceMeasure.loudness(pcm)];
   }
 
   onlyYou(rec, chunks) { return rec.voices?.onlyYou(chunks, this.audio.sampleRate) || chunks; }
