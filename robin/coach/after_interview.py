@@ -14,9 +14,9 @@ SKILL_WORDS = (
 )
 # "They asked me to explain X" is a question. "They asked me to wait" is not.
 TASKS = r"to (?:explain|describe|tell|walk|talk|design|write|solve|compare|give|show|name|introduce)"
-TOLD = re.compile(r"\b(?:they|the interviewers?|the hiring manager|the recruiter) (?:also |then |first )?(?:asked|wanted to know)(?: me)?\s+"
-                  rf"(?P<rest>(?:about|how|why|what|when|where|which|who|if|whether|{TASKS})\b[^.?!]{{4,220}})(?P<end>[.?!]|$)", re.I)
-NOT_REAL = re.compile(r"\b(?:what if|if|imagine|suppose|maybe|last (?:year|month))\b[^.?!]*$", re.I)
+TOLD = re.compile(r"\b(?:they|the interviewers?|the (?:hiring )?manager|the recruiter) (?:also |then |first )?(?:asked|wanted to know)(?: me)?\s+"
+                  rf"(?P<rest>(?:about|how|why|what|when|where|which|who|if|whether|{TASKS})\b(?:[^.?!]|\.(?=\w)){{4,220}})", re.I)
+NOT_REAL = re.compile(r"\b(?:what if|if|do you think|did|have|imagine|suppose|maybe)\b[^.?!]*$", re.I)
 TO_YOU = (("i am", "you are"), ("i'm", "you're"), ("i've", "you've"), ("i'd", "you'd"), ("i was", "you were"), ("am i", "are you"),
           ("myself", "yourself"), ("mine", "yours"), ("my", "your"), ("me", "you"), ("i", "you"))
 
@@ -47,7 +47,7 @@ def said_to_you(words):
 def questions_in_talk(words):
     """"They asked me how I test my code" -> a question that Robin can ask."""
     return [f"In your interview they asked you {said_to_you(found['rest'].strip(' ,'))}. What is your answer now?"
-            for found in TOLD.finditer(words) if found["end"] != "?" and not NOT_REAL.search(words[:found.start()])]
+            for found in TOLD.finditer(words) if not NOT_REAL.search(words[:found.start()])]
 
 
 def keep_questions(conn, job, questions):
@@ -56,6 +56,10 @@ def keep_questions(conn, job, questions):
     new = [text for text in dict.fromkeys(questions) if text not in known][:max(0, MOST_QUESTIONS - len(known))]
     conn.executemany("INSERT INTO asked_questions VALUES (?, ?)", [(job, text) for text in new])
     return len(new)
+
+
+def has_room(conn, job):
+    return len(kept_questions(conn, job)) < MOST_QUESTIONS
 
 
 def move_questions(conn, old_job, new_job):

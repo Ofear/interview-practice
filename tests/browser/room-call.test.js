@@ -21,15 +21,16 @@ function fakePart(id) {
   return part;
 }
 
-function openRoom({dialogue = true, openMic = true, questions = 3, people = [], data = {}, savedRoom} = {}) {
+function openRoom({dialogue = true, openMic = true, questions = 3, people = [], data = {}, savedRoom, fresh = [], askers = people.map(person => person.key), handsFree = true} = {}) {
   const parts = {};
   const el = id => parts[id] ??= fakePart(id);
   const page = {el, posts:[], now:0, savedRoom};
-  el("question-data").textContent = JSON.stringify(Array.from({length:questions}, (_, n) => ({text:"Question " + (n + 1), origin:"plan", person:people[n % people.length]?.key})));
+  el("question-data").textContent = JSON.stringify(Array.from({length:questions}, (_, n) => ({text:"Question " + (n + 1), origin:"plan", person:askers[n % askers.length]})));
   el("group-data").textContent = JSON.stringify(people);
   el("room").querySelector = () => el("stage-part");
   el("work-answer").value = "";
-  el("fresh-data").textContent = el("report-data").textContent = "[]";
+  el("fresh-data").textContent = JSON.stringify(fresh);
+  el("report-data").textContent = "[]";
   el("technical-data").textContent = "null";
   Object.assign(el("room").dataset, {handsfree:"1", fastTurns:"1", plan:"p", ...(dialogue ? {dialogue:"/dialogue"} : {feedback:"/feedback"}), ...data});
 
@@ -60,7 +61,7 @@ function openRoom({dialogue = true, openMic = true, questions = 3, people = [], 
 
   class CallControls {
     constructor(_room, _media, options) { page.options = options; page.call = this; this.muted = false; }
-    get handsFree() { return true; }
+    get handsFree() { return handsFree; }
     state(active) { this.active = active; }
     caption() {}
     listenWhenReady() { if (this.active && !this.muted) page.options.listen(); }
@@ -396,33 +397,44 @@ test("Robin asks at most six questions, also when you press Not now", async () =
     shared.close();
   }
   assert.equal(asked, 6);
+  shared.load({index:0, value:"", asked:flow(shared.work.asked)});
+  assert.equal(shared.canAsk, false);
 });
 
 test("a fresh question in a finished group report has a speaker", async () => {
-  const page = await firstQuestion({people:GROUP, questions:1});
+  const page = await firstQuestion({people:GROUP, questions:1, fresh:["A new question"]});
   await answer(page, "I built it.");
   page.answer(nextQuestion);
   await settle();
   const card = page.el("entries").children[0];
-  const again = card.children.find(part => part.textContent === "Try this answer again");
-  again.dispatchEvent({type:"click"});
-  assert.deepEqual([page.requests.at(-1).person, page.el("prompt").textContent], ["lead", "Question 1"]);
+  const again = card.children.find(part => part.textContent === "Try a fresh question");
+  again.onclick();
+  assert.deepEqual([page.requests.at(-1).person, page.el("prompt").textContent], ["lead", "A new question"]);
 });
 
-test("an old report is only shown, and your choice about the memory comes back", async () => {
-  const savedRoom = {phase:"report", index:1, entries:[{answer:"I built it.", retries:[]}], baseline:[], background:"", termsText:"", minutes:0, elapsed:9000, run:"a".repeat(32), remembers:false};
-  for (const phase of ["report", "main"]) {
-    const page = openRoom({data:{practised:"/practised", save:"/save"}, savedRoom:{...savedRoom, phase, remembers:phase === "report"}});
-    page.el("remember-practice").checked = true;
+test("an old report sends no answers, and your choice about the memory comes back", async () => {
+  const saved = {phase:"report", index:1, entries:[{answer:"I built it.", retries:[]}], baseline:[], background:"", termsText:"", minutes:0, elapsed:9000, run:"a".repeat(32)};
+  const sent = async (more, clearInLobby) => {
+    const page = openRoom({data:{practised:"/practised", save:"/save"}, savedRoom:{...saved, ...more}});
+    const box = page.el("remember-practice");
+    box.checked = true;
     page.media.constructor.withOwnWords = () => "";
     await settle();
+    if (clearInLobby) {
+      box.checked = false;
+      box.dispatchEvent({type:"change"});
+    }
     page.el("restore").dispatchEvent({type:"click"});
     await settle();
-    if (phase === "main") page.options.end();
+    if (more.phase === "main") page.options.end();
     await settle();
-    assert.equal(page.posts.filter(post => post.url === "/practised").length, 0, phase);
-    assert.equal(page.el("remember-practice").checked, phase === "report");
-  }
+    return flow(page.posts.filter(post => post.url === "/practised").map(post => post.body.answers.length));
+  };
+  assert.deepEqual(await sent({remembers:true}), [0]);
+  assert.deepEqual(await sent({remembers:false}), []);
+  assert.deepEqual(await sent({remembers:true, phase:"main"}), [1]);
+  assert.deepEqual(await sent({remembers:false, phase:"main"}), []);
+  assert.deepEqual(await sent({remembers:true, phase:"main"}, true), []);
 });
 
 test("the camera opens again after a pause when you use the look check", async () => {
@@ -440,4 +452,40 @@ test("the camera opens again after a pause when you use the look check", async (
   assert.equal(page.media.cameraStream, null);
   page.el("resume").dispatchEvent({type:"click"});
   assert.equal(opened, 2);
+});
+
+test("with the microphone button, a spoken work answer goes to the work question", async () => {
+  const page = openRoom({handsFree:false, data:{workStep:"/work-step"}});
+  page.el("start").dispatchEvent({type:"click"});
+  await settle();
+  page.answer?.({});
+  await settle();
+  page.el("room-answer").value = "Hello.";
+  page.el("send").dispatchEvent({type:"click"});
+  await settle();
+  page.answer(nextQuestion);
+  await settle();
+  await openStep(page);
+  page.el("mic").dispatchEvent({type:"click"});
+  await settle();
+  page.el("mic").dispatchEvent({type:"click"});
+  await settle();
+  page.heard("It reads each number.");
+  await settle();
+  page.el("send").dispatchEvent({type:"click"});
+  await settle();
+  assert.equal(flow(page.shared.steps).at(-1).reply, "It reads each number.");
+  await openStep(page);
+  page.el("room-answer").value = "My typed answer.";
+  page.el("send").dispatchEvent({type:"click"});
+  await settle();
+  assert.deepEqual([page.posts.at(-1).url, page.posts.at(-1).body.answer], ["/dialogue", "My typed answer."]);
+});
+
+test("a person who cannot join any more does not stop a saved group interview", async () => {
+  const page = await firstQuestion({people:GROUP.slice(0, 2), questions:2, askers:["lead", "third"]});
+  await answer(page, "First.");
+  page.answer({...nextQuestion, person:"lead"});
+  await settle();
+  assert.deepEqual([page.el("prompt").textContent, page.requests.at(-1).person], ["Question 2", "lead"]);
 });

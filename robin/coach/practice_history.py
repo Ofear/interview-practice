@@ -16,6 +16,7 @@ HABITS = {
 }
 EXERCISE_KINDS = ("coding", "design")  # Their answers have their own scores.
 FEWEST_ANSWERS = 2
+SMALLEST_PACE_CHANGE = 15
 EASY_PACE = (100, 175)  # Words per minute. The report page has the same limits (paceTip in delivery.js).
 
 
@@ -100,7 +101,8 @@ def compare_with_earlier(rows, run):
         elif had * 2 < needed:
             work.append(f"{counts} Next time, {HABITS[habit]['try']}.")
     before_pace, pace = average_pace(earlier), average_pace(now)
-    if before_pace and pace and distance_from_easy(pace) != distance_from_easy(before_pace):
+    if (before_pace and pace and abs(pace - before_pace) >= SMALLEST_PACE_CHANGE
+            and distance_from_easy(pace) != distance_from_easy(before_pace)):
         closer = distance_from_easy(pace) < distance_from_easy(before_pace)
         (better if closer else work).append(f"{since}: about {before_pace} words per minute. Now: about {pace}.")
     return {"better": better, "work": work}

@@ -48,6 +48,14 @@ class CoachPagesTests(PracticeRoom):
         self.assertEqual(self.form("/practice-history/forget", back=self.job).location, self.job)
         self.assertNotIn("What Robin remembers about your answers", self.page().get_text())
 
+    def test_an_old_report_reads_the_memory_and_never_writes(self):
+        self.report(["It was fine."] * 3)
+        self.report(["I built a tool. Errors fell from 40 to 5."] * 3, "d" * 32)
+        self.assertTrue(self.report([], "d" * 32).json["better"])
+        self.form("/practice-history/forget", back=self.job)
+        self.assertEqual(self.report([], "d" * 32).json, {"better": [], "work": []})
+        self.assertNotIn("What Robin remembers about your answers", self.page().get_text())
+
     def test_the_report_checks_what_it_gets(self):
         self.assertEqual(self.report(["Fine."], plan="old").status_code, 409)
         self.assertEqual(self.report(["Fine."], run="../x").status_code, 400)
@@ -81,12 +89,20 @@ class CoachPagesTests(PracticeRoom):
             self.assertEqual(self.post(self.job + "/told", {"said": said}).json, {"added": 0}, said)
         self.assertEqual(self.post(self.job + "/told", {"said": ["\ud800"]}).status_code, 400)
 
+    def test_robin_does_not_promise_what_she_will_not_keep(self):
+        with patch("robin.talk.conversation.ask_model", return_value="Good question."):
+            turn = self.post("/talk/reply", {"job": self.job.rsplit("/", 1)[1], "remember": True, "text": "They asked me how I kill a stuck process."}).json
+        self.assertNotEqual(turn["origin"], "Your next round")
+
     def test_no_question_is_lost_when_there_are_many(self):
         for number in range(15):
             self.post(self.job + "/told", {"said": [f"They asked me about topic {number}, in many more words than this one."]})
         page = self.page()
         asked = page.select_one("#asked").text
         self.assertEqual(len(asked.splitlines()), 12)
+        with patch("robin.talk.conversation.ask_model", return_value="That is a lot of questions."):
+            turn = self.post("/talk/reply", {"job": self.job.rsplit("/", 1)[1], "remember": True, "text": "They asked me how I test my code."}).json
+        self.assertNotEqual(turn["origin"], "Your next round")
         fields = {"plan": page.select_one('#after-interview [name="plan"]')["value"], "title": "Next"}
         self.assertEqual(self.form(self.job + "/next-round", asked=asked + "\nOne more question?", **fields).status_code, 400)
         self.assertEqual(self.form(self.job + "/next-round", asked=asked, **fields).status_code, 303)

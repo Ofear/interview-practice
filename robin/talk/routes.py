@@ -10,12 +10,13 @@ from datetime import date, datetime
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request
 
+from robin.coach.after_interview import has_room
 from robin.language_model import LocalCoach, spoken_file
 from robin.models import model_dir
 from robin.speech.job_words import terms_for
 from robin.talk.conversation import MODEL_ERRORS, ask_model, opening_turn, quiet_turn, talk_messages, talk_turn
 from robin.talk.lessons import LESSONS, lesson_by_id
-from robin.talk.memory import MOST_IN_ONE_PROMPT, lines_to_choose_from, next_to_ask, pick_lines, remember, saved_memory
+from robin.talk.memory import MOST_IN_ONE_PROMPT, lines_to_choose_from, next_to_ask, pick_lines, remember, saved_memory, turns_to_keep
 
 TALK_MODEL = "spoken-bolt-e2b.gguf"
 LARGEST_REQUEST = 300_000
@@ -172,7 +173,9 @@ def talk_routes(db, open_job, box_words, plan_line=lambda _job: ""):
         this_turn = object()
         model.preparing = this_turn if data.get("preview") else None
 
-        keeps_questions = data.get("remember", False) and current_app.config["COACH"]
+        # The same rules as when the call ends, so Robin never says that she keeps a line that she will drop.
+        keeps_questions = bool(job and data.get("remember") and current_app.config["COACH"] and has_room(db(), job["id"])
+                               and turns_to_keep([words]))
 
         def make_turn(on_first=None):
             turn = talk_turn(model, words, datetime.now(), history=data.get("history", []), earlier=[*older, *data.get("earlier", [])],

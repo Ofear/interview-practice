@@ -38,14 +38,14 @@ class CoachReport {
     this.area.hidden = !this.area.children.length;
   }
 
-  // An old report only shows. It must not put a forgotten practice back into the memory.
+  // An old report sends no answers. It only asks what changed, so a forgotten practice stays forgotten.
   async show(run, entries, delivery, isNew) {
     const rows = CoachReport.rows(entries, delivery);
     const shown = this.shown = {};
     this.draw(delivery, this.memory?.run === run ? this.memory : {better:[], work:[]});
-    if (!rows.length || !isNew || !this.remembers) return;
+    if (!rows.length || !this.remembers) return;
     try {
-      const response = await this.media.post(this.room.dataset.practised, {plan:this.room.dataset.plan, run, answers:rows});
+      const response = await this.media.post(this.room.dataset.practised, {plan:this.room.dataset.plan, run, answers:isNew ? rows : []});
       const memory = {run, ...await response.json()};
       if (shown !== this.shown) return;
       this.memory = memory;

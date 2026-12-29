@@ -23,7 +23,7 @@ class SharedWork {
 
   load(work) {
     this.work = work;
-    this.asked = this.steps.map(step => step.question);
+    this.asked = work?.asked || this.steps.map(step => step.question);
     this.close();
     this.seen = this.pad.input.value;
   }
@@ -56,6 +56,9 @@ class SharedWork {
     this.seen = text;
     if (!question) return;
     this.asked.push(question);
+    // Saved with the work, so the limit also counts questions that you did not answer.
+    work.asked = this.asked;
+    this.hooks.changed();
     this.ask(question, "About your last step. " + question.replace(/^“[^”]*”\s*/, ""));
   }
 

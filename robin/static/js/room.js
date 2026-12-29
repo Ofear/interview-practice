@@ -634,6 +634,7 @@
     clearDeadline();
     media.clearPrepared();
     session.stop();
+    if (["hello","main","follow"].includes(phase)) cameraWasOn = Boolean(media.cameraStream);
     if (phasesOn && phaseStarts.length) phaseStarts[questions.length] ??= session.time();
     beforeReply = null;
     changePhase("report");
@@ -1109,8 +1110,10 @@
     if (waiting || micState !== "off") return;
     const answer = el("room-answer").value.trim();
     // Typed words in this box belong to the interview question. The work panel has its own box.
-    if (answer && shared.open && call.handsFree && !call.muted && ["main","follow"].includes(phase)) {
+    const isSpoken = call.handsFree ? !call.muted : spokenDraft;
+    if (answer && shared.open && isSpoken && ["main","follow"].includes(phase)) {
       el("room-answer").value = "";
+      spokenDraft = false;
       return shared.answer(answer);
     }
     if (!answer) {
@@ -1370,7 +1373,7 @@
     isNewPractice = true;
     delivery = new DeliveryNotes();
     shared.load(null);
-    watcher.start();
+    if (cameraWasOn) watcher.start();
     clearClip();work=null;pad.offer("");companyNotes="";el("my-questions").value="";el("question-note").textContent="";
     index = 0;
     session.start(session.minutes);
@@ -1380,7 +1383,7 @@
 
   if (room.dataset.save) {
     const changedInLobby = new Set();
-    for (const id of ["auto-turn", "long-pauses"]) {
+    for (const id of ["auto-turn", "long-pauses", "remember-practice"]) {
       el(id)?.addEventListener("change", () => {
         if (phase === "setup") changedInLobby.add(id);
       });
@@ -1419,7 +1422,7 @@
       delivery = new DeliveryNotes(savedState.delivery || []);
       startLine = "";
       isNewPractice = savedState.phase !== "report";
-      if (el("remember-practice") && typeof savedState.remembers === "boolean") el("remember-practice").checked = savedState.remembers;
+      if (el("remember-practice") && typeof savedState.remembers === "boolean" && !changedInLobby.has("remember-practice")) el("remember-practice").checked = savedState.remembers;
       if (isNewPractice) watcher.start();
       companyNotes=savedState.companyNotes || "";el("my-questions").value=companyNotes;el("question-note").textContent=companyNotes;
       el("practice-mode").value=savedState.style || "mock";

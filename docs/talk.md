@@ -13,6 +13,7 @@ Say "Teach me RAG", or pick a topic under **Short lessons with checked notes**.
 
 ## The conversation
 
+- When the job has a [plan](coach.md#your-plan), she starts with today's step. In other calls she can start with something you told her before.
 - You can interrupt her, and she remembers only the part that she said.
 - She starts with her first sentence while the local model writes the rest. If that takes more than a second, she first says something short, like "Mm-hm".
 - In hands-free mode she starts a topic when you are quiet for 25 seconds, at most two times in a row.

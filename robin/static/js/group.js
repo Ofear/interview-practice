@@ -21,7 +21,7 @@ class GroupTable {
   }
 
   hello(key) {
-    if (!key || this.met.has(key)) return "";
+    if (!this.person(key) || this.met.has(key)) return "";
     this.met.add(key);
     const {name, title} = this.person(key);
     return "Hi, I'm " + name + ", the " + title.toLowerCase() + " here.";

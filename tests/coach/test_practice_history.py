@@ -63,7 +63,7 @@ class PracticeHistoryTests(unittest.TestCase):
         self.assertEqual(reminder([]), "")
 
     def test_speed_is_better_only_when_it_is_easier_to_follow(self):
-        for before, now, better, work in ((190, 150, 1, 0), (140, 220, 0, 1), (130, 160, 0, 0)):
+        for before, now, better, work in ((190, 150, 1, 0), (140, 220, 0, 1), (130, 160, 0, 0), (175, 178, 0, 0)):
             forget_practice(self.conn)
             self.save(FIRST, date(2026, 12, 1), ([], []), pace=before)
             self.save(SECOND, date(2026, 12, 2), ([], []), pace=now)

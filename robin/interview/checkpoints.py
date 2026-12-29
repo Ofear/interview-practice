@@ -38,6 +38,10 @@ def valid_steps(value):
         isinstance(row, dict) and short_text(row.get("question"), 400) and short_text(row.get("reply"), 2000) for row in value)
 
 
+def valid_asked(value):
+    return isinstance(value, list) and len(value) <= 12 and all(short_text(text, 400) for text in value)
+
+
 def valid_delivery(value, count):
     """How you spoke and where you looked, for each question. Only numbers."""
     return isinstance(value, list) and len(value) <= count and all(
@@ -222,7 +226,7 @@ def checkpoint_routes(db, open_job):
                     or work.get("draftLanguage","python") not in ("python","javascript")
                     or not short_text(work.get("check",""),600)
                     or not valid_hints(work.get("hints",[0,hint_total(pack)]), hint_total(pack))
-                    or not valid_steps(work.get("steps",[]))
+                    or not valid_steps(work.get("steps",[])) or not valid_asked(work.get("asked",[]))
                     or not isinstance(work.get("earlierReplies",[]),list)
                     or not all(isinstance(row,dict) and short_text(row.get("question"),250)
                                and short_text(row.get("reply"),2000) for row in work.get("earlierReplies",[]))):

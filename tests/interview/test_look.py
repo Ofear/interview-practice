@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from robin.interview.look import LookReader
+from robin.interview.look import LookReader, data_folder, python_folders, reader_command
 from tests.practice_room import PracticeRoom
 
 FAKE_READER = """
@@ -61,12 +61,23 @@ works(lambda: open({str(real_file)!r}, "w"))
         reader.process.wait(5)
         self.assertFalse(real_file.exists())
 
+    def test_the_box_never_shows_your_own_files(self):
+        link = self.program.parent / "home" / "bin" / "python3"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(sys.executable)
+        with patch.dict("os.environ", {"XDG_DATA_HOME": str(link.parents[1] / "share")}):
+            self.assertNotIn(str(link.parents[1]), python_folders(link))
+            with patch("robin.interview.look.reader_files", lambda: (link, self.program)):
+                self.assertNotIn(str(link.parents[1]), reader_command())
+            self.assertTrue(data_folder().is_relative_to(link.parents[1]))
+
     def test_a_stuck_reader_is_stopped(self):
-        self.program.write_text("import time\nprint('{}', flush=True)\ntime.sleep(60)")
-        reader = LookReader()
-        self.addCleanup(reader.close)
-        with patch("robin.interview.look.LONGEST_READ", .5), self.assertRaises(OSError):
-            reader.read(PICTURE)
+        for first_line in ("print('{}', flush=True)", ""):
+            self.program.write_text(f"import time\n{first_line}\ntime.sleep(60)")
+            reader = LookReader()
+            self.addCleanup(reader.close)
+            with patch("robin.interview.look.LONGEST_READ", .5), self.assertRaises(OSError):
+                reader.read(PICTURE)
 
     def test_the_reader_starts_again_after_it_stopped(self):
         reader = LookReader()
